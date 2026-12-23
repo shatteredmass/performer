@@ -18,6 +18,20 @@ float EnvelopeTrack::lengthIndexToMs(int index) {
     return 1000.f * std::pow(3600.f, float(index - LengthIndexOneSecond) / (LengthIndexMax - LengthIndexOneSecond));
 }
 
+void EnvelopeTrack::printLength(StringBuilder &str, float ms) {
+    if (ms <= 0.f) {
+        str("Off");
+    } else if (ms < 1000.f) {
+        str("%d ms", int(std::lround(ms)));
+    } else if (ms < 10000.f) {
+        str("%.2f s", ms * 0.001f);
+    } else if (ms < 60000.f) {
+        str("%.1f s", ms * 0.001f);
+    } else {
+        str("%.1f min", ms / 60000.f);
+    }
+}
+
 float EnvelopeTrack::timeScaleFromIndex(int index) {
     return std::pow(10.f, (index - 50) / 50.f);
 }

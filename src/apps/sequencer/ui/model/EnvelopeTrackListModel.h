@@ -13,6 +13,14 @@ public:
         _track = &track;
     }
 
+    // The Sequence (pattern) whose envelope the Rise/Top/Fall rows edit.
+    void setSequence(EnvelopeTrack::Sequence *sequence) {
+        _sequence = sequence;
+        if (_sequence) {
+            _envelopeIndex = clamp(_envelopeIndex, 0, _sequence->envelopeCount() - 1);
+        }
+    }
+
     virtual int rows() const override {
         return Last;
     }
@@ -48,6 +56,10 @@ public:
 
 private:
     enum Item {
+        Envelope,
+        Rise,
+        Top,
+        Fall,
         TriggerInput,
         TriggerThreshold,
         AutoStart,
@@ -60,6 +72,10 @@ private:
 
     static const char *itemName(Item item) {
         switch (item) {
+        case Envelope:         return "Envelope";
+        case Rise:             return "Rise";
+        case Top:              return "Top";
+        case Fall:             return "Fall";
         case TriggerInput:      return "Trigger Input";
         case TriggerThreshold:  return "Threshold";
         case AutoStart:         return "Auto Start";
@@ -78,6 +94,16 @@ private:
 
     void formatValue(Item item, StringBuilder &str) const {
         switch (item) {
+        case Envelope:
+            str("%d", _envelopeIndex + 1);
+            break;
+        case Rise:
+        case Top:
+        case Fall:
+            if (_sequence) {
+                _sequence->envelope(_envelopeIndex).segment(int(item) - int(Item::Rise)).printFixedLength(str);
+            }
+            break;
         case TriggerInput:
             _track->printTriggerInput(str);
             break;
@@ -106,6 +132,20 @@ private:
 
     void editValue(Item item, int value, bool shift) {
         switch (item) {
+        case Envelope:
+            if (_sequence) {
+                _envelopeIndex = clamp(_envelopeIndex + value, 0, _sequence->envelopeCount() - 1);
+            }
+            break;
+        case Rise:
+        case Top:
+        case Fall:
+            if (_sequence) {
+                int segmentIndex = int(item) - int(Item::Rise);
+                _sequence->envelope(_envelopeIndex).segment(segmentIndex)
+                    .editFixedLength(value, shift, item == Item::Top);
+            }
+            break;
         case TriggerInput:
             _track->editTriggerInput(value, shift);
             break;
@@ -133,4 +173,6 @@ private:
     }
 
     EnvelopeTrack *_track;
+    EnvelopeTrack::Sequence *_sequence = nullptr;
+    int _envelopeIndex = 0;
 };

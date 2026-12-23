@@ -122,6 +122,9 @@ public:
     // Two geometric pieces so that 1 ms, 1 s and 1 h are all exact; both have steps of about 1.49%.
     static float lengthIndexToMs(int index);
 
+    // Formats a length in ms for display: "Off", "250 ms", "1.49 s", "90.0 s", "1.5 min".
+    static void printLength(StringBuilder &str, float ms);
+
     //----------------------------------------
     // Segment
     //----------------------------------------
@@ -156,6 +159,22 @@ public:
 
         // Length used for drawing: the Fixed length or the Sampled minimum, unscaled.
         uint32_t nominalMs() const;
+
+        // Encoder editing of the Fixed length on the log index scale:
+        // one step is about 1.49%, Shift makes single-step fine adjustments.
+        // allowZero only where a zero length is meaningful (Top).
+        void editFixedLength(int value, bool shift, bool allowZero = false) {
+            setFixedIndex(_fixedIndex + value * (shift ? 1 : 5), allowZero);
+        }
+
+        // Prints the Fixed length in seconds; "Sampled" when the length comes from a CV input.
+        void printFixedLength(StringBuilder &str) const {
+            if (isSampled()) {
+                str("Sampled");
+            } else {
+                printLength(str, lengthIndexToMs(_fixedIndex));
+            }
+        }
 
         void clear(int fixedIndex);
 
