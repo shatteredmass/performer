@@ -24,6 +24,7 @@ public:
 
     virtual bool activity() const override { return _runActive; }
     virtual bool gateOutput(int index) const override;
+    virtual bool gateSignal() const override;
     virtual float cvOutput(int index) const override;
 
     // Starts a Run if the track is idle. Ignored during a Run (not queued). Call it from the engine
@@ -100,6 +101,7 @@ private:
 
     // trigger input
     bool _triggerArmed = false;
+    EnvelopeTrack::TriggerInput _lastTriggerInput = EnvelopeTrack::TriggerInput::None;
     bool _autoStartPending = false;
 
     // Reset: CV falls from _rampFromMv to the low level over ResetRampMs, then Auto Start fires

@@ -84,6 +84,8 @@ public:
 
     virtual bool activity() const = 0;
     virtual bool gateOutput(int index) const = 0;
+    // the first gate as it would be unmuted; an Envelope Track's Trigger Input can listen to it
+    virtual bool gateSignal() const = 0;
     virtual float cvOutput(int index) const = 0;
 
     virtual float sequenceProgress() const { return -1.f; }

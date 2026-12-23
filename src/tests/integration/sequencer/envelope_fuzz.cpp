@@ -128,11 +128,12 @@ public:
             }
         }
         track.setGateMode(EnvelopeTrack::GateMode(uniform(0, 2)));
-        track.setPulseEvent(Event(uniform(0, 3)));
+        track.setPulseEvents(uniform(0, EnvelopeTrack::AllPulseEvents));
         track.setTimeScaleIndex(chance(0.5f) ? 50 : uniform(0, 100));
         track.setEventBias(chance(0.5f) ? 0 : uniform(-50, 50));
-        if (chance(0.2f)) {
-            track.setTriggerInput(EnvelopeTrack::TriggerInput(uniform(1, 4)));
+        if (chance(0.3f)) {
+            // CV In 1-4 or another track's gate (its own track becomes None)
+            track.setTriggerInput(EnvelopeTrack::TriggerInput(uniform(1, int(EnvelopeTrack::TriggerInput::Last) - 1)));
             track.setTriggerThreshold(uniform(-3000, 3000));
         }
         track.setAutoStart(chance(0.4f));

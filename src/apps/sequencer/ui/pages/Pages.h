@@ -8,6 +8,8 @@
 #include "ContextMenuPage.h"
 #include "CurveSequenceEditPage.h"
 #include "CurveSequencePage.h"
+#include "EnvelopeSequenceEditPage.h"
+#include "EnvelopeSequencePage.h"
 #include "FileSelectPage.h"
 #include "GeneratorPage.h"
 #include "GeneratorSelectPage.h"
@@ -48,6 +50,8 @@ struct Pages {
     CurveSequencePage curveSequence;
     NoteSequenceEditPage noteSequenceEdit;
     CurveSequenceEditPage curveSequenceEdit;
+    EnvelopeSequencePage envelopeSequence;
+    EnvelopeSequenceEditPage envelopeSequenceEdit;
     PatternPage pattern;
     PerformerPage performer;
     SongPage song;
@@ -89,6 +93,8 @@ struct Pages {
         curveSequence(manager, context),
         noteSequenceEdit(manager, context),
         curveSequenceEdit(manager, context),
+        envelopeSequence(manager, context),
+        envelopeSequenceEdit(manager, context),
         pattern(manager, context),
         performer(manager, context),
         song(manager, context),

@@ -94,6 +94,9 @@ enum ProjectVersion {
     // added Routing::Target::TimeScale and Routing::Target::EventBias
     Version32 = 32,
 
+    // changed EnvelopeTrack::pulseEvent (one Event) to EnvelopeTrack::pulseEvents (a set)
+    Version33 = 33,
+
     // automatically derive latest version
     Last,
     Latest = Last - 1,

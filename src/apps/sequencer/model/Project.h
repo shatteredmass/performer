@@ -359,6 +359,11 @@ public:
     CurveSequence::Layer selectedCurveSequenceLayer() const { return _selectedCurveSequenceLayer; }
     void setSelectedCurveSequenceLayer(CurveSequence::Layer layer) { _selectedCurveSequenceLayer = layer; }
 
+    // selectedEnvelopeIndex: the Envelope shown on the Envelope SEQ and STEPS pages (UI state)
+
+    int selectedEnvelopeIndex() const { return _selectedEnvelopeIndex; }
+    void setSelectedEnvelopeIndex(int index) { _selectedEnvelopeIndex = clamp(index, 0, EnvelopeTrack::MaxEnvelopes - 1); }
+
     // selectedTrack
 
     const Track &selectedTrack() const { return _tracks[_selectedTrackIndex]; }
@@ -450,6 +455,7 @@ private:
     int _selectedPatternIndex = 0;
     NoteSequence::Layer _selectedNoteSequenceLayer = NoteSequence::Layer(0);
     CurveSequence::Layer _selectedCurveSequenceLayer = CurveSequence::Layer(0);
+    int _selectedEnvelopeIndex = 0;
 
     Observable<Event, 2> _observable;
 };
