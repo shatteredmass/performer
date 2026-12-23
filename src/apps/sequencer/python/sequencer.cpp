@@ -36,7 +36,7 @@ void register_sequencer(py::module &m) {
 
     py::class_<EnvelopeTrackEngine> envelopeTrackEngine(m, "EnvelopeTrackEngine");
     envelopeTrackEngine
-        .def("trigger", &EnvelopeTrackEngine::trigger)
+        .def("trigger", static_cast<void (EnvelopeTrackEngine::*)()>(&EnvelopeTrackEngine::trigger))
         .def_property_readonly("runActive", &EnvelopeTrackEngine::runActive)
         .def_property_readonly("runEnvelopeIndex", &EnvelopeTrackEngine::runEnvelopeIndex)
         .def_property_readonly("runsStarted", &EnvelopeTrackEngine::runsStarted)

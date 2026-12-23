@@ -8,6 +8,8 @@
 
 #include "envelope_rig.h"
 
+#include "ui/model/EnvelopeTrackListModel.h"
+
 //----------------------------------------
 // Behavior checks
 //----------------------------------------
@@ -359,6 +361,122 @@ static void testTriggerInput() {
     CHECK(rig.env(0).runsStarted() == 2, "held high does not retrigger: %u", rig.env(0).runsStarted());
 }
 
+static void testTriggerAtRunEnd() {
+    g_case = "trigger at run end";
+    // a CV Trigger in the same pass a Run reaches its End starts the next Run (SPEC 4.1)
+    Rig rig([] (Project &p) {
+        makeEnvelopeTracks(p, 1);
+        auto &track = p.track(0).envelopeTrack();
+        track.setTriggerInput(EnvelopeTrack::TriggerInput::CvIn2);
+        track.setTriggerThreshold(1000);
+    });
+    rig.setCv(1, 0.f);
+    rig.run(5);
+    rig.env(0).trigger();
+    uint32_t t0 = rig.now();
+    rig.run(t0 + 2000 - rig.now());
+    CHECK(rig.env(0).runActive(), "still running before the End pass");
+    rig.setCv(1, 2.f);
+    rig.run(1);
+    CHECK(rig.env(0).runsStarted() == 2, "trigger at End starts a new run: %u", rig.env(0).runsStarted());
+
+    // and the same when the End pass comes late
+    rig.setCv(1, 0.f);
+    rig.run(5);
+    uint32_t t1 = rig.now() - 6;
+    rig.run(t1 + 1900 - rig.now());
+    rig.skip(300);
+    rig.setCv(1, 2.f);
+    rig.run(1);
+    CHECK(rig.env(0).runsStarted() == 3, "trigger in a late End pass starts a new run: %u", rig.env(0).runsStarted());
+}
+
+static void testLatePassNoDrift() {
+    g_case = "late pass";
+    // End -> own track: a late pass must not lengthen the loop
+    Rig rig([] (Project &p) {
+        makeEnvelopeTracks(p, 2);
+        auto &e = p.track(0).envelopeTrack().sequence(0).envelope(0);
+        e.setChance(Event::End, EnvelopeTrack::ChanceMax);
+        e.setTargets(Event::End, (1 << 0) | (1 << 1));
+    });
+    rig.env(0).trigger();
+    uint32_t t0 = rig.now();
+    rig.run(200);
+    rig.env(1).trigger();             // track 2 busy until t0 + 2200
+    rig.run(t0 + 1500 - rig.now());
+    rig.skip(t0 + 2300 - rig.now());  // End at t0 + 2000 is processed 300 ms late
+    rig.run(1);
+    CHECK(rig.env(0).runsStarted() == 2, "loop restarted: %u", rig.env(0).runsStarted());
+    CHECK(rig.env(0).runElapsedMs() == rig.now() - (t0 + 2000), "new run started at the End, elapsed %u", rig.env(0).runElapsedMs());
+    CHECK(rig.env(1).runsStarted() == 1, "trigger sent while track 2 was busy is ignored: %u", rig.env(1).runsStarted());
+    rig.run(t0 + 10000 - rig.now());
+    CHECK(rig.env(0).runsStarted() == 5, "loop keeps the 2 s grid: %u", rig.env(0).runsStarted());
+}
+
+static void testThresholdFloor() {
+    g_case = "threshold floor";
+    Rig rig([] (Project &p) {
+        makeEnvelopeTracks(p, 1);
+        auto &track = p.track(0).envelopeTrack();
+        track.setTriggerInput(EnvelopeTrack::TriggerInput::CvIn1);
+        track.setTriggerThreshold(-5000);
+        setFixed(track.sequence(0).envelope(0), Ms1, Zero, Ms1);
+    });
+    CHECK(rig.track(0).triggerThreshold() == EnvelopeTrack::TriggerThresholdMinMv, "threshold %d", rig.track(0).triggerThreshold());
+    rig.setCv(0, -5.f);
+    rig.run(5);
+    rig.setCv(0, 0.f);
+    rig.run(5);
+    CHECK(rig.env(0).runsStarted() == 1, "lowest threshold still triggers: %u", rig.env(0).runsStarted());
+}
+
+static void testResetWithModeSwitch() {
+    g_case = "reset with mode switch";
+    // a Reset in the same pass as a switch to Envelope reaches the new track (Auto Start fires)
+    Rig rig([] (Project &p) { makeEnvelopeTracks(p, 1); });
+    rig.engine().lock();
+    rig.project().setTrackMode(1, Track::TrackMode::Envelope);
+    rig.track(1).setAutoStart(true);
+    rig.engine().clockReset();
+    rig.engine().unlock();
+    rig.run(5);
+    CHECK(rig.env(1).runsStarted() == 1, "Auto Start after Reset: %u runs", rig.env(1).runsStarted());
+}
+
+// PlayState::SnapshotPatternIndex is private; it is the pattern after the last one
+static constexpr int SnapshotPattern = CONFIG_PATTERN_COUNT;
+
+static void testPatternCopyAndSnapshot() {
+    g_case = "pattern copy";
+    Rig rig([] (Project &p) {
+        makeEnvelopeTracks(p, 1);
+        setFixed(p.track(0).envelopeTrack().sequence(0).envelope(0), indexForMs(100), Zero, indexForMs(100));
+    });
+    rig.project().track(0).copyPattern(0, 1);
+    CHECK(rig.envelope(0, 0, 1).rise().fixedIndex() == indexForMs(100), "copyPattern copies the envelopes");
+
+    g_case = "snapshot";
+    auto &playState = rig.project().playState();
+    playState.createSnapshot();
+    rig.run(1);
+    CHECK(rig.envelope(0, 0, SnapshotPattern).rise().fixedIndex() == indexForMs(100), "snapshot pattern holds a copy");
+    rig.env(0).trigger();
+    rig.run(1);
+    CHECK(rig.env(0).runDeclaredMs() == uint32_t(EnvelopeTrack::lengthIndexToMs(indexForMs(100))), "snapshot plays the copied envelope: %u ms", rig.env(0).runDeclaredMs());
+
+    // the Track page edits the pattern the engine plays, also once a snapshot is active
+    EnvelopeTrackListModel listModel;
+    listModel.setTrack(rig.track(0));
+    listModel.setProject(rig.project());
+    listModel.edit(1, 1, 1, true); // Rise +1 fine step
+    CHECK(rig.envelope(0, 0, SnapshotPattern).rise().fixedIndex() == indexForMs(100) + 1, "edit goes to the snapshot");
+    CHECK(rig.envelope(0, 0, 0).rise().fixedIndex() == indexForMs(100), "pattern 1 untouched");
+    playState.revertSnapshot();
+    rig.run(1);
+    CHECK(rig.envelope(0, 0, 0).rise().fixedIndex() == indexForMs(100), "revert leaves pattern 1 as it was");
+}
+
 static void testSampledLengthAndTimeScale() {
     g_case = "sampled length";
     Rig rig([] (Project &p) {
@@ -677,6 +795,11 @@ int main(int argc, char *argv[]) {
     testChanceAndBias();
     testSameInstantChain();
     testTriggerInput();
+    testTriggerAtRunEnd();
+    testLatePassNoDrift();
+    testThresholdFloor();
+    testPatternCopyAndSnapshot();
+    testResetWithModeSwitch();
     testSampledLengthAndTimeScale();
     testMute();
     testRouting();

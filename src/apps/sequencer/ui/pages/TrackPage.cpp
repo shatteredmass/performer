@@ -85,8 +85,7 @@ void TrackPage::setTrack(Track &track) {
         break;
     case Track::TrackMode::Envelope:
         _envelopeTrackListModel.setTrack(track.envelopeTrack());
-        // the Rise/Top/Fall rows edit the selected pattern's envelopes
-        _envelopeTrackListModel.setSequence(&track.envelopeTrack().sequence(_project.selectedPatternIndex()));
+        _envelopeTrackListModel.setProject(_project);
         newListModel = &_envelopeTrackListModel;
         break;
     case Track::TrackMode::Last:

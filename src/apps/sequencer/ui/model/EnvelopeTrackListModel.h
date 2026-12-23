@@ -5,6 +5,7 @@
 #include "RoutableListModel.h"
 
 #include "model/EnvelopeTrack.h"
+#include "model/Project.h"
 
 // Per-track settings of an Envelope Track (SPEC.md 3.3).
 class EnvelopeTrackListModel : public RoutableListModel {
@@ -13,12 +14,10 @@ public:
         _track = &track;
     }
 
-    // The Sequence (pattern) whose envelope the Rise/Top/Fall rows edit.
-    void setSequence(EnvelopeTrack::Sequence *sequence) {
-        _sequence = sequence;
-        if (_sequence) {
-            _envelopeIndex = clamp(_envelopeIndex, 0, _sequence->envelopeCount() - 1);
-        }
+    // The Rise/Top/Fall rows edit the selected pattern's envelopes. The pattern is looked up on
+    // every access, because a snapshot changes selectedPatternIndex() without re-entering the page.
+    void setProject(Project &project) {
+        _project = &project;
     }
 
     virtual int rows() const override {
@@ -95,14 +94,12 @@ private:
     void formatValue(Item item, StringBuilder &str) const {
         switch (item) {
         case Envelope:
-            str("%d", _envelopeIndex + 1);
+            str("%d", envelopeIndex() + 1);
             break;
         case Rise:
         case Top:
         case Fall:
-            if (_sequence) {
-                _sequence->envelope(_envelopeIndex).segment(int(item) - int(Item::Rise)).printFixedLength(str);
-            }
+            sequence().envelope(envelopeIndex()).segment(int(item) - int(Item::Rise)).printFixedLength(str);
             break;
         case TriggerInput:
             _track->printTriggerInput(str);
@@ -133,19 +130,16 @@ private:
     void editValue(Item item, int value, bool shift) {
         switch (item) {
         case Envelope:
-            if (_sequence) {
-                _envelopeIndex = clamp(_envelopeIndex + value, 0, _sequence->envelopeCount() - 1);
-            }
+            _envelopeIndex = clamp(envelopeIndex() + value, 0, sequence().envelopeCount() - 1);
             break;
         case Rise:
         case Top:
-        case Fall:
-            if (_sequence) {
-                int segmentIndex = int(item) - int(Item::Rise);
-                _sequence->envelope(_envelopeIndex).segment(segmentIndex)
-                    .editFixedLength(value, shift, item == Item::Top);
-            }
+        case Fall: {
+            int segmentIndex = int(item) - int(Item::Rise);
+            sequence().envelope(envelopeIndex()).segment(segmentIndex)
+                .editFixedLength(value, shift, item == Item::Top);
             break;
+        }
         case TriggerInput:
             _track->editTriggerInput(value, shift);
             break;
@@ -172,7 +166,16 @@ private:
         }
     }
 
+    EnvelopeTrack::Sequence &sequence() const {
+        return _track->sequence(_project->selectedPatternIndex());
+    }
+
+    // patterns can have different Envelope Counts, so clamp on use
+    int envelopeIndex() const {
+        return clamp(_envelopeIndex, 0, sequence().envelopeCount() - 1);
+    }
+
     EnvelopeTrack *_track;
-    EnvelopeTrack::Sequence *_sequence = nullptr;
+    Project *_project = nullptr;
     int _envelopeIndex = 0;
 };

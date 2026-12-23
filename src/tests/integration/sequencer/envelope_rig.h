@@ -100,6 +100,9 @@ public:
     // run n engine passes (n simulated ms)
     void run(int ms) { _sim.wait(ms); }
 
+    // let ms of time pass with no engine pass, as when a pass runs late (engine locked, suspended)
+    void skip(int ms) { _sim.setTicks(now() + ms); }
+
     // the time the next engine pass will see
     uint32_t now() { return uint32_t(_sim.ticks()); }
 

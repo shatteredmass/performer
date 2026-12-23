@@ -23,22 +23,33 @@ EnvelopeTrackEngine::EnvelopeTrackEngine(Engine &engine, const Model &model, Tra
 }
 
 void EnvelopeTrackEngine::update(float dt) {
-    uint32_t now = nowMs();
-
-    updateTriggerInput();
+    // the pass's time, the same for every track and the Trigger queue (see Engine::passMs)
+    uint32_t now = _engine.passMs();
 
     if (_rampActive && now - _rampStartMs >= ResetRampMs) {
         _rampActive = false;
     }
 
+    advance(now);
+
+    // Triggers from the CV input and Auto Start come after the boundaries, so a Run that ended
+    // in this pass is idle and a Trigger in the same instant starts the next Run (SPEC 4.1)
+    updateTriggerInput(now);
+
     // after Reset, Auto Start waits for the CV to finish falling
     if (_autoStartPending && !_rampActive) {
         _autoStartPending = false;
-        trigger();
+        trigger(now);
     }
 
-    // advance through Segment boundaries; each Segment starts exactly where the last one ended,
-    // so lengths don't drift even if an engine pass comes late
+    if (_pulseActive && now - _pulseStartMs >= PulseMs) {
+        _pulseActive = false;
+    }
+}
+
+void EnvelopeTrackEngine::advance(uint32_t now) {
+    // advance through Segment boundaries up to now; each Segment starts exactly where the last
+    // one ended, so lengths don't drift
     while (_runActive) {
         uint32_t boundary = _segStartMs + _segLengthMs;
         if (int32_t(now - boundary) < 0) {
@@ -61,10 +72,6 @@ void EnvelopeTrackEngine::update(float dt) {
             fireEvent(Event::End, boundary);
             break;
         }
-    }
-
-    if (_pulseActive && now - _pulseStartMs >= PulseMs) {
-        _pulseActive = false;
     }
 }
 
@@ -100,9 +107,9 @@ float EnvelopeTrackEngine::cvOutput(int index) const {
     return levelMv() * 0.001f;
 }
 
-void EnvelopeTrackEngine::trigger() {
+void EnvelopeTrackEngine::trigger(uint32_t timeMs) {
     if (!_runActive) {
-        beginRun(nowMs());
+        beginRun(timeMs);
     }
 }
 
@@ -110,7 +117,7 @@ void EnvelopeTrackEngine::resetTransport() {
     // no End Event; the CV falls to the low level over ResetRampMs
     if (_runActive) {
         _rampFromMv = levelMv();
-        _rampStartMs = nowMs();
+        _rampStartMs = _engine.passMs();
         _rampActive = true;
     }
     _runActive = false;
@@ -152,7 +159,7 @@ uint32_t EnvelopeTrackEngine::roll() {
     return x;
 }
 
-void EnvelopeTrackEngine::updateTriggerInput() {
+void EnvelopeTrackEngine::updateTriggerInput(uint32_t now) {
     auto input = _envelopeTrack.triggerInput();
     if (input == EnvelopeTrack::TriggerInput::None) {
         _triggerArmed = false;
@@ -165,7 +172,7 @@ void EnvelopeTrackEngine::updateTriggerInput() {
     if (_triggerArmed) {
         if (volts > threshold) {
             _triggerArmed = false;
-            trigger();
+            trigger(now);
         }
     } else if (volts < threshold - 0.1f) {
         // hysteresis: re-arm only once the input has fallen clearly below the threshold

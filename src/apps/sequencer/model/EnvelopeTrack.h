@@ -318,7 +318,10 @@ public:
     // triggerThreshold in mV
 
     int triggerThreshold() const { return _triggerThreshold; }
-    void setTriggerThreshold(int mv) { _triggerThreshold = clamp(mv, -5000, 5000); }
+    // floor is -4.8 V, not -5 V: the input must fall 0.1 V below the threshold to re-arm, and
+    // CV IN reads no lower than -5 V, so this leaves the re-arm level 0.1 V clear of the rail
+    void setTriggerThreshold(int mv) { _triggerThreshold = clamp(mv, TriggerThresholdMinMv, 5000); }
+    static constexpr int TriggerThresholdMinMv = -4800;
 
     void editTriggerThreshold(int value, bool shift) {
         setTriggerThreshold(triggerThreshold() + value * (shift ? 10 : 100));

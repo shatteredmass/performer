@@ -35,7 +35,10 @@ void Track::copyPattern(int src, int dst) {
         _track.curve->sequence(dst) = _track.curve->sequence(src);
         break;
     case TrackMode::MidiCv:
+        break;
     case TrackMode::Envelope:
+        // needed by snapshots and pattern Duplicate, which switch the track to dst
+        _track.envelope->sequence(dst) = _track.envelope->sequence(src);
         break;
     case TrackMode::Last:
         break;

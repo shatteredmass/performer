@@ -146,9 +146,21 @@ public:
 
     bool trackEnginesConsistent() const;
 
-    // Envelope Tracks: ask an Envelope Track to begin a Run. Takes effect in this engine pass.
+    // Envelope Tracks: ask an Envelope Track to begin a Run. Takes effect in this engine pass,
+    // or the next one if called between passes.
     // Ignored if the track is not an Envelope Track or is busy.
     void queueEnvelopeTrigger(int trackIndex);
+    // Envelope Tracks: the millisecond the current (or last) engine pass plays. Read once per pass,
+    // so every track and the Trigger queue agree even if the system tick moves on mid-pass.
+    uint32_t passMs() const { return _passMs; }
+
+    // Envelope Tracks: most Segment boundaries replayed in one pass after the engine was suspended
+    // or locked. Bounds the time that pass takes (the watchdog fires after 1 s, and the engine can
+    // be suspended for minutes, e.g. Asteroids). Past it, tracks catch up one by one and Triggers
+    // take effect at the pass's time instead of their exact time.
+    static constexpr int MaxEnvelopeReplaySteps = 256;
+    // how many replays hit MaxEnvelopeReplaySteps (diagnostics, tests)
+    uint32_t envelopeReplayTruncations() const { return _envelopeReplayTruncations; }
 
     bool sendMidi(MidiPort port, uint8_t cable, const MidiMessage &message);
     void setMidiReceiveHandler(MidiReceiveHandler handler) { _midiReceiveHandler = handler; }
@@ -169,7 +181,8 @@ private:
     void updateTrackSetups();
     void updateTrackOutputs();
     void reset();
-    void drainEnvelopeTriggers();
+    void replayEnvelopeTracks(uint32_t nowMs);
+    void drainEnvelopeTriggers(uint32_t timeMs);
     void resetEnvelopeTransport();
     void updatePlayState(bool ticked);
     void updateOverrides();
@@ -229,6 +242,10 @@ private:
     // Envelope Tracks: pending Triggers (one bit per track). Two Triggers to one track in the same
     // instant behave like one, because the first starts a Run and the second finds the track busy.
     uint8_t _pendingEnvelopeTriggers = 0;
+    // a transport Reset seen this pass, applied to Envelope Tracks once the track engines are up to date
+    bool _envelopeResetPending = false;
+    uint32_t _passMs = 0;
+    uint32_t _envelopeReplayTruncations = 0;
     // set when a project is loaded or cleared, handled in the next engine pass
     volatile bool _envelopeProjectChanged = false;
 

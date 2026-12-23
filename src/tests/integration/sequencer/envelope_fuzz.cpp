@@ -17,7 +17,9 @@
 //   gate jacks  low when muted; Busy = Run in progress; Top = in the Top Segment
 //   Runs        no doubled Runs, no stuck Runs (a Run never outlives the Segments it has begun);
 //               each Run lasts exactly its declared length on the simulator's clock (longer
-//               only if the engine was suspended during it, never shorter)
+//               only if the engine was suspended during it, never shorter); a Run begins in the
+//               pass that starts it, or, if an Event started it in the catch-up pass after a
+//               suspend, at that Event's time
 //   files       every project saved mid-run reloads and re-saves byte for byte
 //
 //   envelope_fuzz                              100 seeds x 10 simulated minutes
@@ -236,6 +238,9 @@ static bool fuzzSeed(uint32_t seed, uint32_t minutes, Stats &total) {
     bool suspendedInRun[CONFIG_TRACK_COUNT] = {};
     uint64_t retiredRuns = 0;
     int suspendLeft = 0;
+    uint32_t suspendTick = 0;
+    // while checking the catch-up pass after resume: how long the engine was suspended
+    uint32_t catchUpMs = 0;
     const auto &calibration = rig.model().settings().calibration();
 
     // Auto Start may already have begun a Run in the rig's first pass
@@ -278,15 +283,24 @@ static bool fuzzSeed(uint32_t seed, uint32_t minutes, Stats &total) {
             // a Run lasts exactly its declared length: never shorter, and longer only if the
             // engine was suspended during it (it then catches up in the first pass back)
             if (e.endsFired() != seenEnded[t]) {
-                CHECK(e.endsFired() == seenEnded[t] + 1, "seed %u track %d pass %u: %u Ends in one pass", seed, t + 1, pass, e.endsFired() - seenEnded[t]);
-                uint32_t actual = tick - runStartTick[t];
-                uint32_t declared = e.lastRunDeclaredMs();
-                CHECK(actual >= declared, "seed %u track %d pass %u: Run ended early: %u ms of %u", seed, t + 1, pass, actual, declared);
-                CHECK(suspendedInRun[t] || actual == declared, "seed %u track %d pass %u: Run took %u ms, declared %u", seed, t + 1, pass, actual, declared);
+                // the catch-up pass after a suspend can play several short Runs that fit in the gap
+                uint32_t ends = e.endsFired() - seenEnded[t];
+                CHECK(ends == 1 || catchUpMs > 0, "seed %u track %d pass %u: %u Ends in one pass", seed, t + 1, pass, ends);
+                if (ends == 1) {
+                    uint32_t actual = tick - runStartTick[t];
+                    uint32_t declared = e.lastRunDeclaredMs();
+                    CHECK(actual >= declared, "seed %u track %d pass %u: Run ended early: %u ms of %u", seed, t + 1, pass, actual, declared);
+                    CHECK(suspendedInRun[t] || actual == declared, "seed %u track %d pass %u: Run took %u ms, declared %u", seed, t + 1, pass, actual, declared);
+                }
                 seenEnded[t] = e.endsFired();
             }
             if (e.runsStarted() != seenStarted[t]) {
-                runStartTick[t] = tick;
+                // a Run that an Event started in a late (catch-up) pass begins at the Event's
+                // time, so chains don't drift; any other Run begins in the pass that sees it
+                uint32_t early = e.runActive() ? e.runElapsedMs() : 0;
+                CHECK(early <= catchUpMs, "seed %u track %d pass %u: Run began %u ms before its pass (catch-up %u)",
+                    seed, t + 1, pass, early, catchUpMs);
+                runStartTick[t] = tick - early;
                 suspendedInRun[t] = false;
                 seenStarted[t] = e.runsStarted();
             }
@@ -375,7 +389,9 @@ static bool fuzzSeed(uint32_t seed, uint32_t minutes, Stats &total) {
         if (suspendLeft > 0) {
             if (--suspendLeft == 0) {
                 rig.engine().resume();
+                catchUpMs = rig.now() - suspendTick;
                 checkRuns();
+                catchUpMs = 0;
             }
             return;
         }
@@ -419,6 +435,7 @@ static bool fuzzSeed(uint32_t seed, uint32_t minutes, Stats &total) {
         } else if (action < 86) {
             // file operation: the engine is suspended for a while, then catches up
             rig.engine().suspend();
+            suspendTick = rig.now();
             suspendLeft = fz.uniform(20, 3000);
             for (int i = 0; i < CONFIG_TRACK_COUNT; ++i) {
                 suspendedInRun[i] = true;

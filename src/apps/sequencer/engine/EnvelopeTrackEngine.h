@@ -26,8 +26,19 @@ public:
     virtual bool gateOutput(int index) const override;
     virtual float cvOutput(int index) const override;
 
-    // Starts a Run if the track is idle. Ignored during a Run (not queued).
-    void trigger();
+    // Starts a Run if the track is idle. Ignored during a Run (not queued). Call it from the engine
+    // task only; other tasks (UI) use Engine::queueEnvelopeTrigger.
+    void trigger() { trigger(nowMs()); }
+    // Same, with the Run starting at timeMs (the Engine passes the instant it is playing).
+    void trigger(uint32_t timeMs);
+
+    // Engine: plays Segment boundaries up to and including nowMs.
+    void advance(uint32_t nowMs);
+    // Engine: the time the current Segment ends; false if idle.
+    bool nextBoundary(uint32_t &ms) const {
+        ms = _segStartMs + _segLengthMs;
+        return _runActive;
+    }
 
     // Real transport Reset or project load: stop any Run (no End), restart Play Order, arm Auto Start.
     void resetTransport();
@@ -58,7 +69,7 @@ private:
     uint32_t roll();
     void mixEntropy();
 
-    void updateTriggerInput();
+    void updateTriggerInput(uint32_t now);
     void beginRun(uint32_t now);
     void beginSegment(int segment, uint32_t startMs);
     void fireEvent(Event event, uint32_t now);
