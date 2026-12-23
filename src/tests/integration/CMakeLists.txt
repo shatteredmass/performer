@@ -19,3 +19,17 @@ register_test(TestSdCard drivers/TestSdCard.cpp)
 register_test(TestUsbMidi drivers/TestUsbMidi.cpp)
 
 register_test(TestFileSystem fs/TestFileSystem.cpp)
+
+# Envelope Track: headless simulator tests (desktop simulator only)
+if(${PLATFORM} STREQUAL "sim")
+    include_directories(../../apps/sequencer)
+    add_executable(envelope_chain sequencer/envelope_chain.cpp)
+    target_link_libraries(envelope_chain sequencer_shared)
+    add_test(NAME envelope_chain COMMAND envelope_chain)
+endif()
+
+if(${PLATFORM} STREQUAL "sim")
+    add_executable(envelope_fuzz sequencer/envelope_fuzz.cpp)
+    target_link_libraries(envelope_fuzz sequencer_shared)
+    add_test(NAME envelope_fuzz COMMAND envelope_fuzz --seeds 20 --minutes 5)
+endif()

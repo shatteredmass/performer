@@ -7,6 +7,7 @@
 #include "NoteTrack.h"
 #include "CurveTrack.h"
 #include "MidiCvTrack.h"
+#include "EnvelopeTrack.h"
 
 #include "core/Debug.h"
 #include "core/math/Math.h"
@@ -34,6 +35,7 @@ public:
         Note,
         Curve,
         MidiCv,
+        Envelope,
         Last,
         Default = Note
     };
@@ -43,6 +45,7 @@ public:
         case TrackMode::Note:   return "Note";
         case TrackMode::Curve:  return "Curve";
         case TrackMode::MidiCv: return "MIDI/CV";
+        case TrackMode::Envelope: return "Envelope";
         case TrackMode::Last:   break;
         }
         return nullptr;
@@ -53,6 +56,7 @@ public:
         case TrackMode::Note:   return 0;
         case TrackMode::Curve:  return 1;
         case TrackMode::MidiCv: return 2;
+        case TrackMode::Envelope: return 3;
         case TrackMode::Last:   break;
         }
         return 0;
@@ -109,6 +113,11 @@ public:
     const MidiCvTrack &midiCvTrack() const { SANITIZE_TRACK_MODE(_trackMode, TrackMode::MidiCv); return *_track.midiCv; }
           MidiCvTrack &midiCvTrack()       { SANITIZE_TRACK_MODE(_trackMode, TrackMode::MidiCv); return *_track.midiCv; }
 
+    // envelopeTrack
+
+    const EnvelopeTrack &envelopeTrack() const { SANITIZE_TRACK_MODE(_trackMode, TrackMode::Envelope); return *_track.envelope; }
+          EnvelopeTrack &envelopeTrack()       { SANITIZE_TRACK_MODE(_trackMode, TrackMode::Envelope); return *_track.envelope; }
+
     //----------------------------------------
     // Methods
     //----------------------------------------
@@ -155,11 +164,12 @@ private:
     TrackMode _trackMode;
     int8_t _linkTrack;
 
-    Container<NoteTrack, CurveTrack, MidiCvTrack> _container;
+    Container<NoteTrack, CurveTrack, MidiCvTrack, EnvelopeTrack> _container;
     union {
         NoteTrack *note;
         CurveTrack *curve;
         MidiCvTrack *midiCv;
+        EnvelopeTrack *envelope;
     } _track;
 
     friend class Project;

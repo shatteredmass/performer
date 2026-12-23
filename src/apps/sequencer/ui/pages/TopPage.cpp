@@ -226,6 +226,7 @@ void TopPage::setSequencePage() {
         setMainPage(pages.curveSequence);
         break;
     case Track::TrackMode::MidiCv:
+    case Track::TrackMode::Envelope:
         setMainPage(pages.track);
         break;
     case Track::TrackMode::Last:
@@ -244,6 +245,7 @@ void TopPage::setSequenceEditPage() {
         setMainPage(pages.curveSequenceEdit);
         break;
     case Track::TrackMode::MidiCv:
+    case Track::TrackMode::Envelope:
         setMainPage(pages.track);
         break;
     case Track::TrackMode::Last:

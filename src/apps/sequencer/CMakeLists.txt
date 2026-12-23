@@ -10,6 +10,7 @@ set(sources
     engine/CvInput.cpp
     engine/CvOutput.cpp
     engine/Engine.cpp
+    engine/EnvelopeTrackEngine.cpp
     engine/MidiCvTrackEngine.cpp
     engine/MidiLearn.cpp
     engine/MidiOutputEngine.cpp
@@ -31,6 +32,7 @@ set(sources
     model/Curve.cpp
     model/CurveSequence.cpp
     model/CurveTrack.cpp
+    model/EnvelopeTrack.cpp
     model/FileManager.cpp
     model/MidiCvTrack.cpp
     model/MidiOutput.cpp

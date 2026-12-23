@@ -90,6 +90,10 @@ enum ProjectVersion {
     // changed MidiCvTrack::VoiceConfig to 8-bit value
     Version31 = 31,
 
+    // added Track::TrackMode::Envelope (EnvelopeTrack)
+    // added Routing::Target::TimeScale and Routing::Target::EventBias
+    Version32 = 32,
+
     // automatically derive latest version
     Last,
     Latest = Last - 1,

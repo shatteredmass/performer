@@ -6,9 +6,17 @@
 #include <string>
 #include <fstream>
 #include <exception>
+#include <functional>
 
 namespace py = pybind11;
 using namespace py::literals;
+
+// Routable setters take a second `routed` argument with a C++ default, which pybind can't see.
+// Wrap them so a Python property assignment sets the base (unrouted) value.
+template<typename C, typename T>
+static std::function<void(C &, T)> routableSetter(void (C::*setter)(T, bool)) {
+    return [setter] (C &object, T value) { (object.*setter)(value, false); };
+}
 
 static void loadProject(Project &project, const std::string &filename) {
     std::ifstream ifs(filename);
@@ -56,8 +64,8 @@ void register_project(py::module &m) {
         .def(py::init<>())
         .def_property("name", &Project::name, &Project::setName)
         .def_property("slot", &Project::slot, &Project::setSlot)
-        .def_property("tempo", &Project::tempo, &Project::setTempo)
-        .def_property("swing", &Project::swing, &Project::setSwing)
+        .def_property("tempo", &Project::tempo, routableSetter(&Project::setTempo))
+        .def_property("swing", &Project::swing, routableSetter(&Project::setSwing))
         .def_property("timeSignature", &Project::timeSignature, &Project::setTimeSignature)
         .def_property("syncMeasure", &Project::syncMeasure, &Project::setSyncMeasure)
         .def_property("scale", &Project::scale, &Project::setScale)
@@ -256,6 +264,7 @@ void register_project(py::module &m) {
         .def_property_readonly("noteTrack", [] (Track &track) { return &track.noteTrack(); })
         .def_property_readonly("curveTrack", [] (Track &track) { return &track.curveTrack(); })
         .def_property_readonly("midiCvTrack", [] (Track &track) { return &track.midiCvTrack(); })
+        .def_property_readonly("envelopeTrack", [] (Track &track) { return &track.envelopeTrack(); })
         .def("clear", &Track::clear)
         .def("clearPattern", &Track::clearPattern, "patternIndex"_a)
         .def("copyPattern", &Track::copyPattern, "srcIndex"_a, "dstIndex"_a)
@@ -265,6 +274,7 @@ void register_project(py::module &m) {
         .value("Note", Track::TrackMode::Note)
         .value("Curve", Track::TrackMode::Curve)
         .value("MidiCv", Track::TrackMode::MidiCv)
+        .value("Envelope", Track::TrackMode::Envelope)
         .export_values()
     ;
 
@@ -277,14 +287,14 @@ void register_project(py::module &m) {
         .def_property("playMode", &NoteTrack::playMode, &NoteTrack::setPlayMode)
         .def_property("fillMode", &NoteTrack::fillMode, &NoteTrack::setFillMode)
         .def_property("cvUpdateMode", &NoteTrack::cvUpdateMode, &NoteTrack::setCvUpdateMode)
-        .def_property("slideTime", &NoteTrack::slideTime, &NoteTrack::setSlideTime)
-        .def_property("octave", &NoteTrack::octave, &NoteTrack::setOctave)
-        .def_property("transpose", &NoteTrack::transpose, &NoteTrack::setTranspose)
-        .def_property("rotate", &NoteTrack::rotate, &NoteTrack::setRotate)
-        .def_property("gateProbabilityBias", &NoteTrack::gateProbabilityBias, &NoteTrack::setGateProbabilityBias)
-        .def_property("retriggerProbabilityBias", &NoteTrack::retriggerProbabilityBias, &NoteTrack::setRetriggerProbabilityBias)
-        .def_property("lengthBias", &NoteTrack::lengthBias, &NoteTrack::setLengthBias)
-        .def_property("noteProbabilityBias", &NoteTrack::noteProbabilityBias, &NoteTrack::setNoteProbabilityBias)
+        .def_property("slideTime", &NoteTrack::slideTime, routableSetter(&NoteTrack::setSlideTime))
+        .def_property("octave", &NoteTrack::octave, routableSetter(&NoteTrack::setOctave))
+        .def_property("transpose", &NoteTrack::transpose, routableSetter(&NoteTrack::setTranspose))
+        .def_property("rotate", &NoteTrack::rotate, routableSetter(&NoteTrack::setRotate))
+        .def_property("gateProbabilityBias", &NoteTrack::gateProbabilityBias, routableSetter(&NoteTrack::setGateProbabilityBias))
+        .def_property("retriggerProbabilityBias", &NoteTrack::retriggerProbabilityBias, routableSetter(&NoteTrack::setRetriggerProbabilityBias))
+        .def_property("lengthBias", &NoteTrack::lengthBias, routableSetter(&NoteTrack::setLengthBias))
+        .def_property("noteProbabilityBias", &NoteTrack::noteProbabilityBias, routableSetter(&NoteTrack::setNoteProbabilityBias))
         .def_property_readonly("sequences", [] (NoteTrack &noteTrack) {
             py::list result;
             for (int i = 0; i < CONFIG_PATTERN_COUNT; ++i) {
@@ -318,11 +328,11 @@ void register_project(py::module &m) {
         .def_property("playMode", &CurveTrack::playMode, &CurveTrack::setPlayMode)
         .def_property("fillMode", &CurveTrack::fillMode, &CurveTrack::setFillMode)
         .def_property("muteMode", &CurveTrack::muteMode, &CurveTrack::setMuteMode)
-        .def_property("slideTime", &CurveTrack::slideTime, &CurveTrack::setSlideTime)
-        .def_property("offset", &CurveTrack::offset, &CurveTrack::setOffset)
-        .def_property("rotate", &CurveTrack::rotate, &CurveTrack::setRotate)
-        .def_property("shapeProbabilityBias", &CurveTrack::shapeProbabilityBias, &CurveTrack::setShapeProbabilityBias)
-        .def_property("gateProbabilityBias", &CurveTrack::gateProbabilityBias, &CurveTrack::setGateProbabilityBias)
+        .def_property("slideTime", &CurveTrack::slideTime, routableSetter(&CurveTrack::setSlideTime))
+        .def_property("offset", &CurveTrack::offset, routableSetter(&CurveTrack::setOffset))
+        .def_property("rotate", &CurveTrack::rotate, routableSetter(&CurveTrack::setRotate))
+        .def_property("shapeProbabilityBias", &CurveTrack::shapeProbabilityBias, routableSetter(&CurveTrack::setShapeProbabilityBias))
+        .def_property("gateProbabilityBias", &CurveTrack::gateProbabilityBias, routableSetter(&CurveTrack::setGateProbabilityBias))
         .def_property_readonly("sequences", [] (CurveTrack &curveTrack) {
             py::list result;
             for (int i = 0; i < CONFIG_PATTERN_COUNT; ++i) {
@@ -365,8 +375,8 @@ void register_project(py::module &m) {
         .def_property("pitchBendRange", &MidiCvTrack::pitchBendRange, &MidiCvTrack::setPitchBendRange)
         .def_property("modulationRange", &MidiCvTrack::modulationRange, &MidiCvTrack::setModulationRange)
         .def_property("retrigger", &MidiCvTrack::retrigger, &MidiCvTrack::setRetrigger)
-        .def_property("slideTime", &MidiCvTrack::slideTime, &MidiCvTrack::setSlideTime)
-        .def_property("transpose", &MidiCvTrack::transpose, &MidiCvTrack::setTranspose)
+        .def_property("slideTime", &MidiCvTrack::slideTime, routableSetter(&MidiCvTrack::setSlideTime))
+        .def_property("transpose", &MidiCvTrack::transpose, routableSetter(&MidiCvTrack::setTranspose))
         .def_property_readonly("arpeggiator", [] (MidiCvTrack &midiCvTrack) { return &midiCvTrack.arpeggiator(); })
         .def("clear", &MidiCvTrack::clear)
     ;
@@ -384,6 +394,108 @@ void register_project(py::module &m) {
         .value("LowestNote", MidiCvTrack::NotePriority::LowestNote)
         .value("HighestNote", MidiCvTrack::NotePriority::HighestNote)
         .export_values()
+    ;
+
+    // ------------------------------------------------------------------------
+    // EnvelopeTrack
+    // ------------------------------------------------------------------------
+
+    py::class_<EnvelopeTrack> envelopeTrack(m, "EnvelopeTrack");
+    envelopeTrack
+        .def_property("triggerInput", &EnvelopeTrack::triggerInput, &EnvelopeTrack::setTriggerInput)
+        .def_property("triggerThreshold", &EnvelopeTrack::triggerThreshold, &EnvelopeTrack::setTriggerThreshold)
+        .def_property("autoStart", &EnvelopeTrack::autoStart, &EnvelopeTrack::setAutoStart)
+        .def_property("gateMode", &EnvelopeTrack::gateMode, &EnvelopeTrack::setGateMode)
+        .def_property("pulseEvent", &EnvelopeTrack::pulseEvent, &EnvelopeTrack::setPulseEvent)
+        .def_property("timeScaleIndex", &EnvelopeTrack::timeScaleIndex, routableSetter(&EnvelopeTrack::setTimeScaleIndex))
+        .def_property_readonly("timeScale", &EnvelopeTrack::timeScale)
+        .def_property("eventBias", &EnvelopeTrack::eventBias, routableSetter(&EnvelopeTrack::setEventBias))
+        .def_property_readonly("sequences", [] (EnvelopeTrack &envelopeTrack) {
+            py::list result;
+            for (int i = 0; i < CONFIG_PATTERN_COUNT; ++i) {
+                result.append(&envelopeTrack.sequence(i));
+            }
+            return result;
+        })
+        .def_static("lengthIndexToMs", &EnvelopeTrack::lengthIndexToMs, "index"_a)
+        .def("clear", &EnvelopeTrack::clear)
+    ;
+
+    py::enum_<EnvelopeTrack::Event>(envelopeTrack, "Event")
+        .value("Start", EnvelopeTrack::Event::Start)
+        .value("Peak", EnvelopeTrack::Event::Peak)
+        .value("Release", EnvelopeTrack::Event::Release)
+        .value("End", EnvelopeTrack::Event::End)
+        .export_values()
+    ;
+
+    py::enum_<EnvelopeTrack::Response>(envelopeTrack, "Response")
+        .value("Lin", EnvelopeTrack::Response::Lin)
+        .value("Exp", EnvelopeTrack::Response::Exp)
+        .value("Log", EnvelopeTrack::Response::Log)
+        .export_values()
+    ;
+
+    py::enum_<EnvelopeTrack::PlayOrder>(envelopeTrack, "PlayOrder")
+        .value("InOrder", EnvelopeTrack::PlayOrder::InOrder)
+        .value("Random", EnvelopeTrack::PlayOrder::Random)
+        .export_values()
+    ;
+
+    py::enum_<EnvelopeTrack::TriggerInput>(envelopeTrack, "TriggerInput")
+        .value("None", EnvelopeTrack::TriggerInput::None)
+        .value("CvIn1", EnvelopeTrack::TriggerInput::CvIn1)
+        .value("CvIn2", EnvelopeTrack::TriggerInput::CvIn2)
+        .value("CvIn3", EnvelopeTrack::TriggerInput::CvIn3)
+        .value("CvIn4", EnvelopeTrack::TriggerInput::CvIn4)
+        .export_values()
+    ;
+
+    py::enum_<EnvelopeTrack::GateMode>(envelopeTrack, "GateMode")
+        .value("Busy", EnvelopeTrack::GateMode::Busy)
+        .value("Top", EnvelopeTrack::GateMode::Top)
+        .value("Pulse", EnvelopeTrack::GateMode::Pulse)
+        .export_values()
+    ;
+
+    py::class_<EnvelopeTrack::Sequence> envelopeSequence(envelopeTrack, "Sequence");
+    envelopeSequence
+        .def_property("envelopeCount", &EnvelopeTrack::Sequence::envelopeCount, &EnvelopeTrack::Sequence::setEnvelopeCount)
+        .def_property("playOrder", &EnvelopeTrack::Sequence::playOrder, &EnvelopeTrack::Sequence::setPlayOrder)
+        .def_property_readonly("envelopes", [] (EnvelopeTrack::Sequence &sequence) {
+            py::list result;
+            for (int i = 0; i < EnvelopeTrack::MaxEnvelopes; ++i) {
+                result.append(&sequence.envelope(i));
+            }
+            return result;
+        })
+        .def("clear", &EnvelopeTrack::Sequence::clear)
+    ;
+
+    py::class_<EnvelopeTrack::Envelope> envelope(envelopeTrack, "Envelope");
+    envelope
+        .def_property_readonly("rise", [] (EnvelopeTrack::Envelope &envelope) { return &envelope.rise(); })
+        .def_property_readonly("top", [] (EnvelopeTrack::Envelope &envelope) { return &envelope.top(); })
+        .def_property_readonly("fall", [] (EnvelopeTrack::Envelope &envelope) { return &envelope.fall(); })
+        .def_property("riseResponse", &EnvelopeTrack::Envelope::riseResponse, &EnvelopeTrack::Envelope::setRiseResponse)
+        .def_property("fallResponse", &EnvelopeTrack::Envelope::fallResponse, &EnvelopeTrack::Envelope::setFallResponse)
+        .def_property("levelLow", &EnvelopeTrack::Envelope::levelLow, &EnvelopeTrack::Envelope::setLevelLow)
+        .def_property("levelHigh", &EnvelopeTrack::Envelope::levelHigh, &EnvelopeTrack::Envelope::setLevelHigh)
+        .def("chance", &EnvelopeTrack::Envelope::chance, "event"_a)
+        .def("setChance", &EnvelopeTrack::Envelope::setChance, "event"_a, "chance"_a)
+        .def("targets", &EnvelopeTrack::Envelope::targets, "event"_a)
+        .def("setTargets", &EnvelopeTrack::Envelope::setTargets, "event"_a, "targets"_a)
+        .def("clear", &EnvelopeTrack::Envelope::clear)
+    ;
+
+    py::class_<EnvelopeTrack::Segment> segment(envelopeTrack, "Segment");
+    segment
+        .def_property("source", &EnvelopeTrack::Segment::source, &EnvelopeTrack::Segment::setSource)
+        .def_property_readonly("fixedIndex", &EnvelopeTrack::Segment::fixedIndex)
+        .def("setFixedIndex", &EnvelopeTrack::Segment::setFixedIndex, "index"_a, "allowZero"_a = false)
+        .def_property("minIndex", &EnvelopeTrack::Segment::minIndex, &EnvelopeTrack::Segment::setMinIndex)
+        .def_property("maxIndex", &EnvelopeTrack::Segment::maxIndex, &EnvelopeTrack::Segment::setMaxIndex)
+        .def("lengthMs", &EnvelopeTrack::Segment::lengthMs, "sourceVolts"_a = 0.f, "timeScale"_a = 1.f)
     ;
 
     // ------------------------------------------------------------------------
@@ -421,13 +533,13 @@ void register_project(py::module &m) {
 
     py::class_<NoteSequence> noteSequence(m, "NoteSequence");
     noteSequence
-        .def_property("scale", &NoteSequence::scale, &NoteSequence::setScale)
-        .def_property("rootNote", &NoteSequence::rootNote, &NoteSequence::setRootNote)
-        .def_property("divisor", &NoteSequence::divisor, &NoteSequence::setDivisor)
+        .def_property("scale", &NoteSequence::scale, routableSetter(&NoteSequence::setScale))
+        .def_property("rootNote", &NoteSequence::rootNote, routableSetter(&NoteSequence::setRootNote))
+        .def_property("divisor", &NoteSequence::divisor, routableSetter(&NoteSequence::setDivisor))
         .def_property("resetMeasure", &NoteSequence::resetMeasure, &NoteSequence::setResetMeasure)
-        .def_property("runMode", &NoteSequence::runMode, &NoteSequence::setRunMode)
-        .def_property("firstStep", &NoteSequence::firstStep, &NoteSequence::setFirstStep)
-        .def_property("lastStep", &NoteSequence::lastStep, &NoteSequence::setLastStep)
+        .def_property("runMode", &NoteSequence::runMode, routableSetter(&NoteSequence::setRunMode))
+        .def_property("firstStep", &NoteSequence::firstStep, routableSetter(&NoteSequence::setFirstStep))
+        .def_property("lastStep", &NoteSequence::lastStep, routableSetter(&NoteSequence::setLastStep))
         .def_property_readonly("steps", [] (NoteSequence &noteSequence) {
             py::list result;
             for (int i = 0; i < CONFIG_STEP_COUNT; ++i) {
@@ -483,11 +595,11 @@ void register_project(py::module &m) {
     py::class_<CurveSequence> curveSequence(m, "CurveSequence");
     curveSequence
         .def_property("range", &CurveSequence::range, &CurveSequence::setRange)
-        .def_property("divisor", &CurveSequence::divisor, &CurveSequence::setDivisor)
+        .def_property("divisor", &CurveSequence::divisor, routableSetter(&CurveSequence::setDivisor))
         .def_property("resetMeasure", &CurveSequence::resetMeasure, &CurveSequence::setResetMeasure)
-        .def_property("runMode", &CurveSequence::runMode, &CurveSequence::setRunMode)
-        .def_property("firstStep", &CurveSequence::firstStep, &CurveSequence::setFirstStep)
-        .def_property("lastStep", &CurveSequence::lastStep, &CurveSequence::setLastStep)
+        .def_property("runMode", &CurveSequence::runMode, routableSetter(&CurveSequence::setRunMode))
+        .def_property("firstStep", &CurveSequence::firstStep, routableSetter(&CurveSequence::setFirstStep))
+        .def_property("lastStep", &CurveSequence::lastStep, routableSetter(&CurveSequence::setLastStep))
         .def_property_readonly("steps", [] (CurveSequence &curveSequence) {
             py::list result;
             for (int i = 0; i < CONFIG_STEP_COUNT; ++i) {

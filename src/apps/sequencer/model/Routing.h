@@ -62,7 +62,9 @@ public:
         LengthBias,
         NoteProbabilityBias,
         ShapeProbabilityBias,
-        TrackLast = ShapeProbabilityBias,
+        TimeScale,
+        EventBias,
+        TrackLast = EventBias,
 
         // Sequence targets
         SequenceFirst,
@@ -105,6 +107,8 @@ public:
         case Target::LengthBias:                return "Length Bias";
         case Target::NoteProbabilityBias:       return "Note P. Bias";
         case Target::ShapeProbabilityBias:      return "Shape P. Bias";
+        case Target::TimeScale:                 return "Time Scale";
+        case Target::EventBias:                 return "Event Bias";
 
         case Target::FirstStep:                 return "First Step";
         case Target::LastStep:                  return "Last Step";
@@ -154,6 +158,9 @@ public:
 
         case Target::PlayToggle:                return 26;
         case Target::RecordToggle:              return 27;
+
+        case Target::TimeScale:                 return 28;
+        case Target::EventBias:                 return 29;
 
         case Target::Last:                      break;
         }

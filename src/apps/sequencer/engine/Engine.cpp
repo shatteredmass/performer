@@ -28,6 +28,12 @@ Engine::Engine(Model &model, ClockTimer &clockTimer, Adc &adc, Dac &dac, Dio &di
     _usbMidi.setDisconnectHandler([this] () { usbMidiDisconnect(); });
 
     _midiMonitoring.inputChanged(_project);
+
+    _project.watch([this] (Project::Event event) {
+        if (event == Project::ProjectRead || event == Project::ProjectCleared) {
+            _envelopeProjectChanged = true;
+        }
+    });
 }
 
 void Engine::init() {
@@ -41,6 +47,7 @@ void Engine::init() {
     // setup track engines
     updateTrackSetups();
     reset();
+    resetEnvelopeTransport();
 
     _lastSystemTicks = os::ticks();
 }
@@ -101,6 +108,8 @@ void Engine::update() {
         case Clock::Reset:
             // DBG("RESET");
             reset();
+            // only a real Reset reaches Envelope Tracks (Clock::Start must not stop their Runs)
+            resetEnvelopeTransport();
             _state.setRunning(false);
             break;
         }
@@ -115,6 +124,12 @@ void Engine::update() {
 
     // update track setups
     updateTrackSetups();
+
+    // project loaded: Envelope Tracks behave as after Reset (Auto Start fires)
+    if (_envelopeProjectChanged) {
+        _envelopeProjectChanged = false;
+        resetEnvelopeTransport();
+    }
 
     // update play state
     updatePlayState(false);
@@ -157,6 +172,8 @@ void Engine::update() {
     for (auto trackEngine : _trackEngines) {
         trackEngine->update(dt);
     }
+
+    drainEnvelopeTriggers();
 
     _midiOutputEngine.update();
 
@@ -314,6 +331,12 @@ bool Engine::trackEnginesConsistent() const {
     return true;
 }
 
+void Engine::queueEnvelopeTrigger(int trackIndex) {
+    if (trackIndex >= 0 && trackIndex < CONFIG_TRACK_COUNT) {
+        _pendingEnvelopeTriggers |= (1 << trackIndex);
+    }
+}
+
 bool Engine::sendMidi(MidiPort port, uint8_t cable, const MidiMessage &message) {
     switch (port) {
     case MidiPort::Midi:
@@ -391,6 +414,9 @@ void Engine::updateTrackSetups() {
             case Track::TrackMode::MidiCv:
                 trackEngine = trackContainer.create<MidiCvTrackEngine>(*this, _model, track, linkedTrackEngine);
                 break;
+            case Track::TrackMode::Envelope:
+                trackEngine = trackContainer.create<EnvelopeTrackEngine>(*this, _model, track, linkedTrackEngine);
+                break;
             case Track::TrackMode::Last:
                 break;
             }
@@ -431,6 +457,33 @@ void Engine::reset() {
     }
 
     _midiOutputEngine.reset();
+}
+
+// Delivers Triggers from Events in the same engine pass. A Trigger that starts a Run fires Start,
+// which can queue more Triggers; the loop ends because a track that has started a Run is busy,
+// so at most CONFIG_TRACK_COUNT Runs start per pass.
+void Engine::drainEnvelopeTriggers() {
+    while (_pendingEnvelopeTriggers) {
+        for (int trackIndex = 0; trackIndex < CONFIG_TRACK_COUNT; ++trackIndex) {
+            uint8_t bit = 1 << trackIndex;
+            if (_pendingEnvelopeTriggers & bit) {
+                _pendingEnvelopeTriggers &= ~bit;
+                auto trackEngine = _trackEngines[trackIndex];
+                if (trackEngine->trackMode() == Track::TrackMode::Envelope) {
+                    trackEngine->as<EnvelopeTrackEngine>().trigger();
+                }
+            }
+        }
+    }
+}
+
+void Engine::resetEnvelopeTransport() {
+    _pendingEnvelopeTriggers = 0;
+    for (auto trackEngine : _trackEngines) {
+        if (trackEngine->trackMode() == Track::TrackMode::Envelope) {
+            trackEngine->as<EnvelopeTrackEngine>().resetTransport();
+        }
+    }
 }
 
 void Engine::updatePlayState(bool ticked) {

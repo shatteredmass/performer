@@ -8,6 +8,7 @@
 #include "NoteTrackEngine.h"
 #include "CurveTrackEngine.h"
 #include "MidiCvTrackEngine.h"
+#include "EnvelopeTrackEngine.h"
 #include "CvInput.h"
 #include "CvOutput.h"
 #include "RoutingEngine.h"
@@ -33,7 +34,7 @@
 
 class Engine : private Clock::Listener {
 public:
-    typedef Container<NoteTrackEngine, CurveTrackEngine, MidiCvTrackEngine> TrackEngineContainer;
+    typedef Container<NoteTrackEngine, CurveTrackEngine, MidiCvTrackEngine, EnvelopeTrackEngine> TrackEngineContainer;
     typedef std::array<TrackEngineContainer, CONFIG_TRACK_COUNT> TrackEngineContainerArray;
     typedef std::array<TrackEngine *, CONFIG_TRACK_COUNT> TrackEngineArray;
     typedef std::array<UpdateReducer<os::time::ms(25)>, CONFIG_TRACK_COUNT> TrackUpdateReducerArray;
@@ -145,6 +146,10 @@ public:
 
     bool trackEnginesConsistent() const;
 
+    // Envelope Tracks: ask an Envelope Track to begin a Run. Takes effect in this engine pass.
+    // Ignored if the track is not an Envelope Track or is busy.
+    void queueEnvelopeTrigger(int trackIndex);
+
     bool sendMidi(MidiPort port, uint8_t cable, const MidiMessage &message);
     void setMidiReceiveHandler(MidiReceiveHandler handler) { _midiReceiveHandler = handler; }
     void setUsbMidiConnectHandler(UsbMidiConnectHandler handler) { _usbMidiConnectHandler = handler; }
@@ -164,6 +169,8 @@ private:
     void updateTrackSetups();
     void updateTrackOutputs();
     void reset();
+    void drainEnvelopeTriggers();
+    void resetEnvelopeTransport();
     void updatePlayState(bool ticked);
     void updateOverrides();
 
@@ -218,6 +225,12 @@ private:
     uint32_t _tick = 0;
 
     uint32_t _lastSystemTicks = 0;
+
+    // Envelope Tracks: pending Triggers (one bit per track). Two Triggers to one track in the same
+    // instant behave like one, because the first starts a Run and the second finds the track busy.
+    uint8_t _pendingEnvelopeTriggers = 0;
+    // set when a project is loaded or cleared, handled in the next engine pass
+    volatile bool _envelopeProjectChanged = false;
 
     // midi monitoring
     struct {
