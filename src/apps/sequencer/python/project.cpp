@@ -547,6 +547,9 @@ void register_project(py::module &m) {
         .def_property("tonnetzDistance", &NoteSequence::tonnetzDistance, &NoteSequence::setTonnetzDistance)
         .def_property("tonnetzCvRead", &NoteSequence::tonnetzCvRead, &NoteSequence::setTonnetzCvRead)
         .def_property("tonnetzZeroZone", &NoteSequence::tonnetzZeroZone, &NoteSequence::setTonnetzZeroZone)
+        .def_property("tonnetzHomeOctave", &NoteSequence::tonnetzHomeOctave, &NoteSequence::setTonnetzHomeOctave)
+        .def_property("tonnetzRangeDown", &NoteSequence::tonnetzRangeDown, &NoteSequence::setTonnetzRangeDown)
+        .def_property("tonnetzRangeUp", &NoteSequence::tonnetzRangeUp, &NoteSequence::setTonnetzRangeUp)
         .def_property("tonnetzAdvance", &NoteSequence::tonnetzAdvance, &NoteSequence::setTonnetzAdvance)
         .def_property_readonly("steps", [] (NoteSequence &noteSequence) {
             py::list result;

@@ -69,8 +69,7 @@ public:
         return nullptr;
     }
 
-    // Moves that would put a note past this many semitones from 0 V
-    // (+-5 V) are refused.
+    // The widest range: +-5 V, in semitones from 0 V. An Offset can narrow it.
     static constexpr int EdgeSemitones = 60;
 
     // Role indices into the chord.
@@ -113,21 +112,44 @@ public:
         return lastMove;
     }
 
-    // Where the sequence root sits for output and the edge check.
+    // Where the sequence root sits for output, and the range notes must stay in.
     // semitones: root note + 12 * octave, plus transpose on the Chromatic grid.
     // steps: transpose on keyed grids, in scale steps, so notes stay in key.
+    // low, high: the lowest and highest output note allowed, in semitones from 0 V.
     struct Offset {
+        Offset(int semitones = 0, int steps = 0, int low = -EdgeSemitones, int high = EdgeSemitones) :
+            semitones(semitones), steps(steps), low(low), high(high)
+        {}
+
         int semitones;
         int steps;
+        int low;
+        int high;
     };
 
-    static Offset makeOffset(Grid grid, int rootNote, int octave, int transpose) {
+    // rangeDown, rangeUp: whole octaves allowed below and above the home octave, which runs
+    // from the root (after octave and transpose) up to the note an octave above it. Negative
+    // means no limit. The range never goes past +-EdgeSemitones.
+    static Offset makeOffset(Grid grid, int rootNote, int octave, int transpose, int rangeDown = -1, int rangeUp = -1) {
         bool keyed = grid != Grid::Chromatic;
-        return { rootNote + 12 * octave + (keyed ? 0 : transpose), keyed ? transpose : 0 };
+        Offset offset(rootNote + 12 * octave + (keyed ? 0 : transpose), keyed ? transpose : 0);
+        int home = toSemitones(grid, offset.steps) + offset.semitones;
+        if (rangeDown >= 0) {
+            offset.low = home - 12 * rangeDown;
+            offset.low = offset.low < -EdgeSemitones ? -EdgeSemitones : offset.low;
+        }
+        if (rangeUp >= 0) {
+            offset.high = home + 12 * (rangeUp + 1);
+            offset.high = offset.high > EdgeSemitones ? EdgeSemitones : offset.high;
+        }
+        // a home at the very top or bottom still leaves an octave to walk in
+        offset.low = offset.low > EdgeSemitones - 12 ? EdgeSemitones - 12 : offset.low;
+        offset.high = offset.high < -EdgeSemitones + 12 ? -EdgeSemitones + 12 : offset.high;
+        return offset;
     }
 
     // Makes the move the direction asks for. The move is refused if the moved
-    // note, after the offset, would pass +-EdgeSemitones. A refused move
+    // note, after the offset, would leave the offset's range. A refused move
     // changes nothing, including the last move.
     // Returns true if the move was made.
     bool move(Direction direction, Offset offset) {
@@ -142,11 +164,17 @@ public:
         Tonnetz next = *this;
         next.applyMoveUnchecked(move);
         int semitones = next.outputSemitones(next._moved, offset);
-        if (semitones < -EdgeSemitones || semitones > EdgeSemitones) {
+        if (semitones < offset.low || semitones > offset.high) {
             return false;
         }
         *this = next;
         return true;
+    }
+
+    // Whether move() would make the move.
+    bool canMove(Direction direction, Offset offset) const {
+        Tonnetz next = *this;
+        return next.move(direction, offset);
     }
 
     // Output pitch of a role in semitones from 0 V.
@@ -154,9 +182,12 @@ public:
         return toSemitones(_grid, _notes[role] + (isKeyed() ? offset.steps : 0)) + offset.semitones;
     }
 
-    // Moves the chord by whole octaves until every note, after the offset, is
-    // within +-EdgeSemitones. Used when the offset changes under the walk.
-    // A chord spans less than an octave, so it always fits.
+    // Moves the chord by whole octaves, as few as possible, until every note,
+    // after the offset, is inside the offset's range. Used when the offset
+    // changes under the walk. A chord spans less than an octave, so it always
+    // fits a range of two octaves; in a narrower range where it doesn't fit,
+    // the lowest note goes in the range's lowest octave and the top may stick
+    // out, but never past +-EdgeSemitones.
     // Returns the number of octaves moved.
     int fold(Offset offset) {
         int lowest = outputSemitones(Root, offset);
@@ -167,10 +198,14 @@ public:
             highest = semitones > highest ? semitones : highest;
         }
         int octaves = 0;
-        if (highest > EdgeSemitones) {
-            octaves = -((highest - EdgeSemitones + 11) / 12);
-        } else if (lowest < -EdgeSemitones) {
-            octaves = (-EdgeSemitones - lowest + 11) / 12;
+        if (highest > offset.high) {
+            octaves = floorDiv(offset.high - highest, 12);
+        }
+        if (lowest + 12 * octaves < offset.low) {
+            octaves = -floorDiv(lowest - offset.low, 12);
+        }
+        if (highest + 12 * octaves > EdgeSemitones) {
+            octaves = floorDiv(EdgeSemitones - highest, 12);
         }
         if (octaves != 0) {
             shiftOctaves(octaves);

@@ -354,6 +354,74 @@ UNIT_TEST("Tonnetz") {
         }
     }
 
+    CASE("makeOffset ranges: home octave, octaves down and up, +-5 V") {
+        auto o = Tonnetz::makeOffset(Grid::Chromatic, 2, 0, 0, 1, 1);
+        expectEqual(o.low, 2 - 12);
+        expectEqual(o.high, 2 + 24);
+        o = Tonnetz::makeOffset(Grid::Chromatic, 0, 0, 0, 0, 0);
+        expectEqual(o.low, 0);
+        expectEqual(o.high, 12);
+        // keyed transpose (in scale steps) moves the range with the notes: 7 steps is an octave
+        o = Tonnetz::makeOffset(Grid::Dorian, 0, 0, 7, 0, 0);
+        expectEqual(o.low, 12);
+        expectEqual(o.high, 24);
+        // never past +-5 V, and an octave is left at either end
+        o = Tonnetz::makeOffset(Grid::Chromatic, 0, 5, 0, 9, 9);
+        expectEqual(o.high, 60);
+        o = Tonnetz::makeOffset(Grid::Chromatic, 0, 6, 0, 0, 0);
+        expectEqual(o.low, 48);
+        expectEqual(o.high, 60);
+        o = Tonnetz::makeOffset(Grid::Chromatic, 0, -7, 0, 0, 0);
+        expectEqual(o.low, -60);
+        expectEqual(o.high, -48);
+        // no range given: the whole +-5 V
+        o = Tonnetz::makeOffset(Grid::Chromatic, 0, 0, 0);
+        expectEqual(o.low, -60);
+        expectEqual(o.high, 60);
+    }
+
+    CASE("fold into narrow ranges: fits two octaves, else lowest note in range, never past +-5 V") {
+        Rng rng = { 99 };
+        for (int g = 0; g < int(Grid::Last); ++g) {
+            for (int run = 0; run < 2000; ++run) {
+                Tonnetz t;
+                t.reset(Grid(g), StartChord(run % 2));
+                for (int n = int(rng.next() % 40); n > 0; --n) {
+                    t.move(Direction(rng.next() % 3));
+                }
+                int down = int(rng.next() % 3), up = int(rng.next() % 3);
+                auto offset = Tonnetz::makeOffset(Grid(g), int(rng.next() % 12), int(rng.next() % 13) - 6,
+                                                  int(rng.next() % 15) - 7, down, up);
+                t.fold(offset);
+                int lowest = 1000, highest = -1000;
+                for (int role = 0; role < 3; ++role) {
+                    int semitones = t.outputSemitones(role, offset);
+                    lowest = semitones < lowest ? semitones : lowest;
+                    highest = semitones > highest ? semitones : highest;
+                }
+                expectTrue(lowest >= -Tonnetz::EdgeSemitones && highest <= Tonnetz::EdgeSemitones, "past +-5 V");
+                if (offset.high - offset.low >= 24) {
+                    expectTrue(lowest >= offset.low && highest <= offset.high, "chord does not fit a range of two octaves");
+                } else if ((lowest < offset.low || highest > offset.high) && highest <= Tonnetz::EdgeSemitones - 12) {
+                    // it doesn't fit: the lowest note goes in the range's lowest octave
+                    expectTrue(lowest >= offset.low && lowest < offset.low + 12, "lowest note not in the range's lowest octave");
+                }
+                // folding again changes nothing
+                expectEqual(t.fold(offset), 0, "fold is not stable");
+                // a move that is made stays in the range
+                for (int d = 0; d < 3; ++d) {
+                    Tonnetz next = t;
+                    bool can = next.canMove(Direction(d), offset);
+                    expectEqual(next.move(Direction(d), offset), can, "canMove disagrees with move");
+                    if (can) {
+                        int moved = next.outputSemitones(next.movedRole(), offset);
+                        expectTrue(moved >= offset.low && moved <= offset.high, "moved note outside the range");
+                    }
+                }
+            }
+        }
+    }
+
     CASE("shiftOctaves lands on the same chord an octave away on the grid") {
         for (int g = 0; g < int(Grid::Last); ++g) {
             Tonnetz t;

@@ -149,6 +149,13 @@ private:
         auto advance = r < 65 ? Advance::Sequence : r < 85 ? Advance(int(Advance::CvIn1) + pick(0, 3)) : Advance(int(Advance::Track1) + pick(0, 7));
         // the UI never offers a track its own gate
         s.setTonnetzAdvance(s.isOwnTrack(advance) ? Advance::Sequence : advance);
+        randomizeRange(s);
+    }
+
+    void randomizeRange(NoteSequence &s) {
+        s.setTonnetzHomeOctave(chance(60) ? 4 : int(pick(-1, 8)));
+        s.setTonnetzRangeDown(chance(50) ? 1 : int(pick(0, 9)));
+        s.setTonnetzRangeUp(chance(50) ? 1 : int(pick(0, 9)));
     }
 
     void buildProject(Project &p) {
@@ -190,7 +197,7 @@ private:
         auto &seq = track.sequence(p.playState().trackState(t).pattern());
         ++g_stats.events;
 
-        int kind = int(pick(0, 22));
+        int kind = int(pick(0, 23));
         _log.push_back({ rig.now(), "kind " + std::to_string(kind) + " track " + std::to_string(t) });
         if (_log.size() > 12) {
             _log.pop_front();
@@ -299,6 +306,9 @@ private:
         case 19:
             p.setRootNote(int(pick(0, 11)));
             break;
+        case 23:
+            randomizeRange(seq);
+            break;
         case 22: {
             // give a higher CV jack to this track (its own jack stays first), or hand it back
             int channel = int(pick(0, CONFIG_CHANNEL_COUNT - 1));
@@ -320,7 +330,9 @@ private:
         auto &e = noteEngine(*_rig, t);
         const auto &track = p.track(t).noteTrack();
         int rootNote = e.sequence().selectedRootNote(p.rootNote());
-        return Tonnetz::makeOffset(e.sequence().tonnetzGrid(), rootNote, track.octave(), track.transpose());
+        const auto &seq = e.sequence();
+        return Tonnetz::makeOffset(seq.tonnetzGrid(), rootNote, seq.tonnetzHomeOctave() - 4 + track.octave(), track.transpose(),
+            seq.tonnetzRangeDown(), seq.tonnetzRangeUp());
     }
 
     void syncShadow(int t, bool fresh) {
@@ -429,6 +441,7 @@ private:
                                 Tonnetz copy = sh.walk;
                                 for (int m = 0; m < n; ++m) {
                                     copy.move(d, offset);
+                                    copy.fold(offset);
                                 }
                                 if (!found && sameWalk(copy, e.tonnetz())) {
                                     dir = d;
@@ -461,6 +474,8 @@ private:
                 }
                 for (int m = 0; m < n; ++m) {
                     bool moved = sh.walk.move(dir, offset);
+                    // the engine folds after each step's moves (one move for these sources)
+                    sh.walk.fold(offset);
                     g_stats.refused += moved ? 0 : 1;
                     float volts = sh.walk.outputSemitones(sh.walk.movedRole(), offset) / 12.f;
                     // made or refused, the note is inside +-5 V: the chord is folded into range
@@ -483,6 +498,12 @@ private:
                     int semitones = e.tonnetz().outputSemitones(role, offset);
                     CHECK(semitones >= -Tonnetz::EdgeSemitones && semitones <= Tonnetz::EdgeSemitones,
                         "seed %u track %d t=%u: chord note %d at %d semitones, past the edge", _seed, t, rig.now(), role, semitones);
+                    // a range of two octaves or more always holds the whole chord
+                    if (offset.high - offset.low >= 24) {
+                        CHECK(semitones >= offset.low && semitones <= offset.high,
+                            "seed %u track %d t=%u: chord note %d at %d semitones, outside the range %d to %d",
+                            _seed, t, rig.now(), role, semitones, offset.low, offset.high);
+                    }
                 }
             }
 
@@ -499,6 +520,11 @@ private:
                 CHECK(false, "seed %u track %d t=%u: engine walk differs from the shadow walk", _seed, t, rig.now());
                 describe("engine", e.tonnetz());
                 describe("shadow", sh.walk);
+                {
+                    auto o = offsetFor(t);
+                    std::printf("      offset semitones %d steps %d low %d high %d (home %d down %d up %d octave %d)\n", o.semitones, o.steps, o.low, o.high,
+                        seq.tonnetzHomeOctave(), seq.tonnetzRangeDown(), seq.tonnetzRangeUp(), rig.project().track(t).noteTrack().octave());
+                }
                 std::printf("      source %d advance %d cvRead %d step %d moves this pass %d link %d running %d run mode %d\n",
                     int(seq.tonnetzDirectionSource()), int(seq.tonnetzAdvance()), int(seq.tonnetzCvRead()), e.currentStep(),
                     movesThisPass, rig.project().track(t).linkTrack(), rig.engine().clockRunning(), int(seq.runMode()));
@@ -516,6 +542,13 @@ private:
                 bool active = e.activity();
                 CHECK(!active || v > 0.9f, "seed %u track %d t=%u: gate high with the trigger input at %f V", _seed, t, rig.now(), v);
                 CHECK(!active || _lastActivity[t] || movesThisPass > 0, "seed %u track %d t=%u: gate opened with no move", _seed, t, rig.now());
+                if (active && !_lastActivity[t] && movesThisPass == 0) {
+                    std::printf("      input %f V, moves %u, restarts %u, mute %d, source %d\n", v, e.tonnetzMoveCount(), e.tonnetzRestartCount(),
+                        int(e.mute()), int(seq.tonnetzDirectionSource()));
+                    for (const auto &ev : _log) {
+                        std::printf("      event t=%u %s\n", ev.first, ev.second.c_str());
+                    }
+                }
                 ++g_stats.triggerChecks;
             }
 

@@ -515,7 +515,8 @@ void NoteTrackEngine::tonnetzSync() {
 
 Tonnetz::Offset NoteTrackEngine::tonnetzOffset() const {
     int rootNote = _sequence->selectedRootNote(_model.project().rootNote());
-    return Tonnetz::makeOffset(_tonnetz.grid(), rootNote, _noteTrack.octave(), _noteTrack.transpose());
+    return Tonnetz::makeOffset(_tonnetz.grid(), rootNote, _sequence->tonnetzHomeOctave() - 4 + _noteTrack.octave(),
+        _noteTrack.transpose(), _sequence->tonnetzRangeDown(), _sequence->tonnetzRangeUp());
 }
 
 float NoteTrackEngine::tonnetzVolts(int role) const {
@@ -541,11 +542,25 @@ int NoteTrackEngine::tonnetzPlan(Tonnetz::Direction stepDirection, Tonnetz::Dire
         return 1;
     case NoteSequence::TonnetzDirectionSource::Random: {
         // 1 to Distance moves, each count equally likely; the first is +, - or 0, the rest
-        // + or - so the walk does not simply step back
+        // + or - so the walk does not simply step back. Each picks among the directions that
+        // stay in range, so the walk turns at the octave limits instead of repeating notes.
         int count = 1 + randomBelow(sequence.tonnetzDistance());
-        plan[0] = Tonnetz::Direction(randomBelow(3));
-        for (int i = 1; i < count; ++i) {
-            plan[i] = randomBelow(2) ? Tonnetz::Direction::Plus : Tonnetz::Direction::Minus;
+        auto offset = tonnetzOffset();
+        Tonnetz walk = _tonnetz;
+        for (int i = 0; i < count; ++i) {
+            static const Tonnetz::Direction first[] = { Tonnetz::Direction::Back, Tonnetz::Direction::Plus, Tonnetz::Direction::Minus };
+            static const Tonnetz::Direction rest[] = { Tonnetz::Direction::Minus, Tonnetz::Direction::Plus };
+            const Tonnetz::Direction *options = i == 0 ? first : rest;
+            int optionCount = i == 0 ? 3 : 2;
+            Tonnetz::Direction allowed[3];
+            int allowedCount = 0;
+            for (int j = 0; j < optionCount; ++j) {
+                if (walk.canMove(options[j], offset)) {
+                    allowed[allowedCount++] = options[j];
+                }
+            }
+            plan[i] = allowedCount > 0 ? allowed[randomBelow(allowedCount)] : options[randomBelow(optionCount)];
+            walk.move(plan[i], offset);
         }
         return count;
     }
@@ -555,10 +570,13 @@ int NoteTrackEngine::tonnetzPlan(Tonnetz::Direction stepDirection, Tonnetz::Dire
     }
 }
 
+// In a range too narrow for the chord, the moves can let it fit an octave away: fold before the
+// note is played, so the note heard and the extra jacks come from the folded chord.
 void NoteTrackEngine::tonnetzApply(const Tonnetz::Direction *plan, int count) {
     for (int i = 0; i < count; ++i) {
         tonnetzMove(plan[i]);
     }
+    _tonnetz.fold(tonnetzOffset());
 }
 
 // Level: above +zone is +, below -zone is -, between is 0.
@@ -615,7 +633,9 @@ void NoteTrackEngine::tonnetzUpdateTrigger() {
     _tonnetzAdvanceHigh = high;
     _tonnetzAdvanceSource = _sequence->tonnetzAdvance();
     bool wasLatched = _tonnetzGateLatched;
-    _tonnetzGateLatched = high && (_tonnetzGateLatched || (rose && tonnetzTriggered()));
+    // the latch lasts only while triggers advance the walk: coming back to trigger mode during a
+    // held trigger opens nothing
+    _tonnetzGateLatched = high && tonnetzTriggered() && (_tonnetzGateLatched || rose);
 
     auto &midiOutputEngine = _engine.midiOutputEngine();
 

@@ -28,6 +28,7 @@ void register_sequencer(py::module &m) {
         .def("clockStart", &Engine::clockStart)
         .def("clockReset", &Engine::clockReset)
         .def_property_readonly("clockRunning", &Engine::clockRunning)
+        .def_property_readonly("recording", &Engine::recording)
         .def("queueEnvelopeTrigger", &Engine::queueEnvelopeTrigger, "trackIndex"_a)
         .def("envelopeTrackEngine", [] (Engine &engine, int trackIndex) {
             return &engine.trackEngine(trackIndex).as<EnvelopeTrackEngine>();

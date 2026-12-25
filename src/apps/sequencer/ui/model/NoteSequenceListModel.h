@@ -5,6 +5,7 @@
 #include "RoutableListModel.h"
 
 #include "model/NoteSequence.h"
+#include "model/Project.h"
 #include "model/Scale.h"
 
 class NoteSequenceListModel : public RoutableListModel {
@@ -20,6 +21,9 @@ public:
         Mode,
         TonnetzGrid,
         TonnetzStartChord,
+        TonnetzHome,
+        TonnetzRangeDown,
+        TonnetzRangeUp,
         TonnetzAdvance,
         TonnetzDirection,
         TonnetzDistance,
@@ -33,6 +37,11 @@ public:
 
     void setSequence(NoteSequence *sequence) {
         _sequence = sequence;
+    }
+
+    // for the project root note, which the Tonnetz Home row shows when Root Note is Default
+    void setProject(const Project *project) {
+        _project = project;
     }
 
     // Rows up to Mode are always shown; the Tonnetz rows below it only in
@@ -96,7 +105,8 @@ public:
         }
         uint32_t mask = (1u << (Mode + 1)) - 1;
         if (_sequence->isTonnetz()) {
-            mask |= (1u << TonnetzGrid) | (1u << TonnetzAdvance) | (1u << TonnetzDirection);
+            mask |= (1u << TonnetzGrid) | (1u << TonnetzHome) | (1u << TonnetzRangeDown) | (1u << TonnetzRangeUp) |
+                    (1u << TonnetzAdvance) | (1u << TonnetzDirection);
             if (_sequence->tonnetzGrid() == Tonnetz::Grid::Chromatic) {
                 mask |= 1u << TonnetzStartChord;
             }
@@ -162,6 +172,9 @@ private:
         case Mode:              return "Mode";
         case TonnetzGrid:       return "Grid";
         case TonnetzStartChord: return "Start Chord";
+        case TonnetzHome:       return "Home";
+        case TonnetzRangeDown:  return "Range Down";
+        case TonnetzRangeUp:    return "Range Up";
         case TonnetzAdvance:    return "Advance";
         case TonnetzDirection:  return "Direction";
         case TonnetzDistance:   return "Distance";
@@ -207,6 +220,15 @@ private:
             break;
         case TonnetzStartChord:
             _sequence->printTonnetzStartChord(str);
+            break;
+        case TonnetzHome:
+            _sequence->printTonnetzHome(str, _project ? _project->rootNote() : 0);
+            break;
+        case TonnetzRangeDown:
+            _sequence->printTonnetzRangeDown(str);
+            break;
+        case TonnetzRangeUp:
+            _sequence->printTonnetzRangeUp(str);
             break;
         case TonnetzAdvance:
             _sequence->printTonnetzAdvance(str);
@@ -259,6 +281,15 @@ private:
             break;
         case TonnetzStartChord:
             _sequence->editTonnetzStartChord(value, shift);
+            break;
+        case TonnetzHome:
+            _sequence->editTonnetzHomeOctave(value, shift);
+            break;
+        case TonnetzRangeDown:
+            _sequence->editTonnetzRangeDown(value, shift);
+            break;
+        case TonnetzRangeUp:
+            _sequence->editTonnetzRangeUp(value, shift);
             break;
         case TonnetzAdvance:
             _sequence->editTonnetzAdvance(value, shift);
@@ -362,4 +393,5 @@ private:
     }
 
     NoteSequence *_sequence;
+    const Project *_project = nullptr;
 };

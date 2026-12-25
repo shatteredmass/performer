@@ -91,6 +91,12 @@ public:
     typedef UnsignedValue<2> TonnetzDirection;
     typedef UnsignedValue<5> TonnetzZeroZone;   // tenths of a volt, 0.0 to 3.1 V
     static constexpr int TonnetzDistanceMax = 8;
+    // home octave numbers as on the Tonnetz page: 0 V is C4, so -1 to 8 is -5 V to +5 V
+    static constexpr int TonnetzHomeOctaveMin = -1;
+    static constexpr int TonnetzHomeOctaveMax = 8;
+    static constexpr int TonnetzHomeOctaveDefault = 4;
+    static constexpr int TonnetzRangeMax = 9;       // octaves down or up from home
+    static constexpr int TonnetzRangeDefault = 1;
 
     static_assert(int(Mode::Last) <= 2, "Mode does not fit");
     static_assert(int(Tonnetz::Grid::Last) <= 8, "Tonnetz::Grid does not fit");
@@ -590,6 +596,49 @@ public:
         str("%.1f V", tonnetzZeroZoneVolts());
     }
 
+    // tonnetzHomeOctave: the octave of the root note the walk starts on. Octave 4 puts the root
+    // at 0 V, before the track's octave and transpose.
+
+    int tonnetzHomeOctave() const { return _tonnetzHome + TonnetzHomeOctaveMin; }
+    void setTonnetzHomeOctave(int octave) {
+        _tonnetzHome = clamp(octave, TonnetzHomeOctaveMin, TonnetzHomeOctaveMax) - TonnetzHomeOctaveMin;
+    }
+
+    void editTonnetzHomeOctave(int value, bool shift) {
+        setTonnetzHomeOctave(tonnetzHomeOctave() + value);
+    }
+
+    // shows the home note, e.g. C3
+    void printTonnetzHome(StringBuilder &str, int projectRootNote) const {
+        Types::printNote(str, selectedRootNote(projectRootNote));
+        str("%d", tonnetzHomeOctave());
+    }
+
+    // tonnetzRangeDown, tonnetzRangeUp: whole octaves the walk may use below and above the home
+    // octave. 0 and 0 keep it from the home note up to the note an octave above.
+
+    int tonnetzRangeDown() const { return _tonnetzRange.down; }
+    void setTonnetzRangeDown(int octaves) { _tonnetzRange.down = clamp(octaves, 0, TonnetzRangeMax); }
+
+    int tonnetzRangeUp() const { return _tonnetzRange.up; }
+    void setTonnetzRangeUp(int octaves) { _tonnetzRange.up = clamp(octaves, 0, TonnetzRangeMax); }
+
+    void editTonnetzRangeDown(int value, bool shift) {
+        setTonnetzRangeDown(tonnetzRangeDown() + value);
+    }
+
+    void editTonnetzRangeUp(int value, bool shift) {
+        setTonnetzRangeUp(tonnetzRangeUp() + value);
+    }
+
+    void printTonnetzRangeDown(StringBuilder &str) const {
+        str("%d oct", tonnetzRangeDown());
+    }
+
+    void printTonnetzRangeUp(StringBuilder &str) const {
+        str("%d oct", tonnetzRangeUp());
+    }
+
     // tonnetzAdvance
 
     TonnetzAdvance tonnetzAdvance() const { return ModelUtils::clampedEnum(TonnetzAdvance(int(_tonnetzExtra.advance))); }
@@ -647,6 +696,7 @@ public:
     void clear();
     void clearSteps();
     void clearTonnetzSettings();
+    void clearTonnetzRange();
 
     bool isEdited() const;
 
@@ -677,11 +727,18 @@ private:
     int8_t _trackIndex = -1;
     Routable<int8_t> _scale;
     Routable<int8_t> _rootNote;
+    uint8_t _tonnetzHome;                           // Tonnetz home octave, stored minus TonnetzHomeOctaveMin (in what was padding)
     Routable<uint16_t> _divisor;
     uint8_t _resetMeasure;
     Routable<Types::RunMode> _runMode;
     Routable<uint8_t> _firstStep;
     Routable<uint8_t> _lastStep;
+    // Tonnetz range, in what was padding
+    union {
+        uint8_t raw;
+        BitField<uint8_t, 0, 4> down;               // octaves below the home octave
+        BitField<uint8_t, 4, 4> up;                 // octaves above the home octave
+    } _tonnetzRange;
 
     StepArray _steps;
 

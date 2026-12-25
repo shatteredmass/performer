@@ -18,7 +18,7 @@ Everything else works as in stock firmware, which is documented [here](https://w
 ### Compatibility
 
 - **Older projects** load and play as they did on stock firmware.
-- **Projects saved with this firmware** (project version 33) use the new features, so stock firmware can't read them. Keep a copy of anything you may want to take back to stock firmware.
+- **Projects saved with this firmware** (project version 34) use the new features, so stock firmware can't read them. Keep a copy of anything you may want to take back to stock firmware.
 - **Launchpad** support is unchanged: neither feature has Launchpad controls.
 
 Panel shortcuts below use the labels on the front panel: **Page + step 5** means hold Page and press step button 5.
@@ -162,14 +162,26 @@ Starting on C major, all + steps play D#, G#, F, A, E, G and so on. The chord ne
 
 **Pitch:**
 - **Key:** the sequence's **Root Note** sets the key (or the project's root note, if the sequence uses Default). The sequence's **Scale** setting isn't used in Tonnetz mode; the grid sets the notes.
-- **Octave and Transpose:** the track's Octave and Transpose shift the walk. On keyed grids, Transpose moves in scale steps, so the notes stay in key.
+- **Home:** the note the walk starts from, shown as note and octave, e.g. **C4**. The note comes from Root Note; turn the encoder to change the octave (−1 to 8). Octave numbers match the Tonnetz page, where C4 is 0 V. The default C4 starts the walk at 0 V.
+- **Octave and Transpose:** the track's Octave and Transpose shift the walk, and its range, on top of Home. On keyed grids, Transpose moves in scale steps, so the notes stay in key.
 
 ### Range
 
-CV outputs cover −5 V to +5 V, which is 10 octaves.
+**Range Down** and **Range Up** limit how far the walk can wander from home, in whole octaves (0 to 9 each, default 1 and 1). They cover all three chord notes, so the extra CV jacks stay inside too.
 
-- **Edge moves are refused:** a move that would take a note past either end does nothing, and the last note repeats.
-- **Changing Root, Octave or Transpose** while the chord is near an edge moves the whole chord by octaves until it fits. It's the same chord, just higher or lower, and the walk carries on from there.
+| Range Down / Up | With Home C3, notes stay within |
+| --- | --- |
+| 0 / 0 | C3 up to C4: the home octave only |
+| 1 / 1 (default) | C2 up to C5 |
+| 0 / 2 | C3 up to C6: only upward from home |
+| 9 / 9 | no limit besides −5 V to +5 V |
+
+- **At a limit:**
+  - **With Direction = Random,** each move picks only from directions that stay inside, so the walk turns back at the limits and never stalls on repeated notes.
+  - **With Steps or a CV,** a move that would leave the range is refused: nothing changes and the last note repeats.
+- **The outputs' own limit:** the CV outputs cover −5 V to +5 V (C−1 to C9), and a range never extends past that. A home near either end gets a narrower range on that side.
+- **Changing Home, Range, Root, Octave or Transpose** moves the whole chord by octaves into the new range. It's the same chord, just higher or lower, and the walk carries on from there.
+- **Range 0 / 0 is tight:** a chord fills most of an octave, so in the home octave alone the walk has few moves, and a chord may not fit after a transpose. When it doesn't fit, its lowest note stays in the range and the top note can sit up to a few semitones above it. One octave either side gives the walk room.
 
 ### Settings (Sequence page, Page + step 2)
 
@@ -180,6 +192,9 @@ Rows only appear when they apply.
 | Mode | Normal, Tonnetz | Normal | always |
 | Grid | Chromatic, Major, Minor, Dorian, Phrygian | Chromatic | Tonnetz |
 | Start Chord | Major, Minor | Major | Chromatic grid |
+| Home | Root Note with octave −1 to 8 | C4 (0 V) | Tonnetz |
+| Range Down | 0–9 octaves | 1 oct | Tonnetz |
+| Range Up | 0–9 octaves | 1 oct | Tonnetz |
 | Advance | Sequence, CV In 1–4, Track 1–8 | Sequence | Tonnetz |
 | Direction | Steps, Random, CV In 1–4, CV Out 1–8 | Steps | Tonnetz |
 | Distance | 1–8 | 1 | Direction = Random |
@@ -201,7 +216,7 @@ With a trigger source (CV In or Track), the walk ignores the transport:
 ### Direction: which way it moves
 
 - **Steps** (default): each step holds a direction, +, 0 or −. In Tonnetz mode, F4 on the Steps page (**Page + step 1**) shows the **DIR** layer in place of notes: turn the encoder to set the selected steps. New steps are 0.
-- **Random:** each step makes 1 to **Distance** moves, picked at random; you hear the note that moved last. The first move is +, 0 or −, and any further ones are + or −, so a jump doesn't simply undo itself.
+- **Random:** each step makes 1 to **Distance** moves, picked at random; you hear the note that moved last. The first move is +, 0 or −, and any further ones are + or −, so a jump doesn't simply undo itself. Distance sets how far it can jump; Range Down and Up set where it can go.
 - **CV In 1–4, CV Out 1–8:** a voltage decides, read at each move. A CV Out source reads that output jack, so another track (a Curve track, for example) can steer the walk without a cable.
   - **Level:** above +Zero Zone is +, below −Zero Zone is −, and in between is 0.
   - **Slope:** rising since the last move is +, falling is −, and unchanged keeps the previous direction. A slowly drifting LFO or a random voltage walks the chord up and back.

@@ -31,6 +31,7 @@ NoteSequencePage::NoteSequencePage(PageManager &manager, PageContext &context) :
 
 void NoteSequencePage::enter() {
     _listModel.setSequence(&_project.selectedNoteSequence());
+    _listModel.setProject(&_project);
 }
 
 void NoteSequencePage::exit() {

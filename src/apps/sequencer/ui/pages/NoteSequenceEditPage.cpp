@@ -797,6 +797,7 @@ void NoteSequenceEditPage::generateSequence() {
 
 void NoteSequenceEditPage::quickEdit(int index) {
     _listModel.setSequence(&_project.selectedNoteSequence());
+    _listModel.setProject(&_project);
     if (quickEditItems[index] != NoteSequenceListModel::Item::Last) {
         _manager.pages().quickEdit.show(_listModel, int(quickEditItems[index]));
     }

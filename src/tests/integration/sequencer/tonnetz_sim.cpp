@@ -30,6 +30,12 @@ static bool readAll(int fd, void *data, size_t size) {
     return true;
 }
 
+// Range Down and Up 9: the walk is limited only by +-5 V.
+static void setFullRange(NoteSequence &s) {
+    s.setTonnetzRangeDown(NoteSequence::TonnetzRangeMax);
+    s.setTonnetzRangeUp(NoteSequence::TonnetzRangeMax);
+}
+
 static Configure tonnetzTrack(std::function<void(NoteSequence &, Project &)> setup) {
     return [setup] (Project &p) {
         auto &s = noteSequence(p);
@@ -242,6 +248,7 @@ static void testFoldStart() {
             setAllGates(s);
             setDirections(s, "+0+0");
             s.setLastStep(3);
+            setFullRange(s);
             p.track(0).noteTrack().setOctave(c.octave);
         }));
         Watch w;
@@ -272,6 +279,7 @@ static void testFoldLive() {
     Rig rig(tonnetzTrack([&] (NoteSequence &s, Project &p) {
         setAllGates(s);
         setDirections(s, dirs.c_str());
+        setFullRange(s);
         p.track(0).noteTrack().setOctave(3);
     }));
     Watch w;
@@ -318,6 +326,7 @@ static void testEdgeLong() {
         setAllGates(s);
         setDirections(s, "+-+-+-+-+-+-+-+-");
         s.setTonnetzStartChord(StartChord::Minor);
+        setFullRange(s);
     }));
     Watch w;
     play(rig, w, 111);
@@ -752,6 +761,9 @@ static void testSaveLoad() {
             s.setTonnetzCvRead(NoteSequence::TonnetzCvRead::Slope);
             s.setTonnetzZeroZone(31);
             s.setTonnetzAdvance(NoteSequence::TonnetzAdvance::Track8);
+            s.setTonnetzHomeOctave(pattern + 2);
+            s.setTonnetzRangeDown(pattern);
+            s.setTonnetzRangeUp(9 - pattern);
             setDirections(s, "+-0+-0+-0+-0+-0+");
         }
     });
@@ -770,6 +782,9 @@ static void testSaveLoad() {
         CHECK(a.tonnetzCvRead() == b.tonnetzCvRead(), "cv read");
         CHECK(a.tonnetzZeroZone() == b.tonnetzZeroZone(), "zero zone");
         CHECK(a.tonnetzAdvance() == b.tonnetzAdvance(), "advance");
+        CHECK(a.tonnetzHomeOctave() == b.tonnetzHomeOctave(), "home octave, pattern %d", pattern);
+        CHECK(a.tonnetzRangeDown() == b.tonnetzRangeDown(), "range down, pattern %d", pattern);
+        CHECK(a.tonnetzRangeUp() == b.tonnetzRangeUp(), "range up, pattern %d", pattern);
         for (int i = 0; i < CONFIG_STEP_COUNT; ++i) {
             CHECK(a.step(i) == b.step(i), "step %d", i);
         }
@@ -789,6 +804,8 @@ static void testDefaults() {
     CHECK(s.tonnetzCvRead() == NoteSequence::TonnetzCvRead::Level, "cv read");
     CHECK(s.tonnetzZeroZone() == 5, "zero zone");
     CHECK(s.tonnetzAdvance() == NoteSequence::TonnetzAdvance::Sequence, "advance");
+    CHECK(s.tonnetzHomeOctave() == 4 && s.tonnetzRangeDown() == 1 && s.tonnetzRangeUp() == 1,
+        "home %d, range %d / %d", s.tonnetzHomeOctave(), s.tonnetzRangeDown(), s.tonnetzRangeUp());
     for (int i = 0; i < CONFIG_STEP_COUNT; ++i) {
         CHECK(s.step(i).tonnetzDirection() == Dir::Back, "step %d direction", i);
     }
@@ -808,6 +825,13 @@ static void testDefaults() {
     CHECK(s.tonnetzZeroZone() == 31, "zone high clamp");
     s.step(0).setTonnetzDirectionValue(5);
     CHECK(s.step(0).tonnetzDirectionValue() == 1, "direction clamp +");
+    s.setTonnetzHomeOctave(-5);
+    CHECK(s.tonnetzHomeOctave() == -1, "home low clamp");
+    s.setTonnetzHomeOctave(20);
+    CHECK(s.tonnetzHomeOctave() == 8, "home high clamp");
+    s.setTonnetzRangeDown(-1);
+    s.setTonnetzRangeUp(20);
+    CHECK(s.tonnetzRangeDown() == 0 && s.tonnetzRangeUp() == 9, "range clamp %d / %d", s.tonnetzRangeDown(), s.tonnetzRangeUp());
     s.step(0).setTonnetzDirectionValue(-5);
     CHECK(s.step(0).tonnetzDirectionValue() == -1, "direction clamp -");
     for (int v = -1; v <= 1; ++v) {
@@ -842,17 +866,17 @@ static void testListModel() {
         }
         return all;
     };
-    CHECK(names() == "Grid|Start Chord|Advance|Direction|", "Tonnetz Chromatic rows: %s", names().c_str());
+    CHECK(names() == "Grid|Start Chord|Home|Range Down|Range Up|Advance|Direction|", "Tonnetz Chromatic rows: %s", names().c_str());
     s.setTonnetzGrid(Grid::Dorian);
-    CHECK(names() == "Grid|Advance|Direction|", "keyed grid hides Start Chord: %s", names().c_str());
+    CHECK(names() == "Grid|Home|Range Down|Range Up|Advance|Direction|", "keyed grid hides Start Chord: %s", names().c_str());
     s.setTonnetzDirectionSource(NoteSequence::TonnetzDirectionSource::Random);
-    CHECK(names() == "Grid|Advance|Direction|Distance|", "Random adds Distance: %s", names().c_str());
+    CHECK(names() == "Grid|Home|Range Down|Range Up|Advance|Direction|Distance|", "Random adds Distance: %s", names().c_str());
     s.setTonnetzDirectionSource(NoteSequence::TonnetzDirectionSource::CvIn2);
-    CHECK(names() == "Grid|Advance|Direction|CV Read|Zero Zone|", "CV Level adds CV Read and Zero Zone: %s", names().c_str());
+    CHECK(names() == "Grid|Home|Range Down|Range Up|Advance|Direction|CV Read|Zero Zone|", "CV Level adds CV Read and Zero Zone: %s", names().c_str());
     s.setTonnetzCvRead(NoteSequence::TonnetzCvRead::Slope);
-    CHECK(names() == "Grid|Advance|Direction|CV Read|", "Slope hides Zero Zone: %s", names().c_str());
+    CHECK(names() == "Grid|Home|Range Down|Range Up|Advance|Direction|CV Read|", "Slope hides Zero Zone: %s", names().c_str());
     s.setTonnetzDirectionSource(NoteSequence::TonnetzDirectionSource::CvOut8);
-    CHECK(names() == "Grid|Advance|Direction|CV Read|", "CV Out reads CV too: %s", names().c_str());
+    CHECK(names() == "Grid|Home|Range Down|Range Up|Advance|Direction|CV Read|", "CV Out reads CV too: %s", names().c_str());
 
     {
         // Advance skips the sequence's own track
@@ -1075,6 +1099,23 @@ static void testTriggerCvIn() {
     CHECK(w.notes.size() == 8, "%d gates for 8 triggers", int(w.notes.size()));
     CHECK(gateMs >= 8 * 18 && gateMs <= 8 * 22, "gate high %d ms for 8 x 20 ms triggers", gateMs);
     CHECK(noteEngine(rig).currentStep() == 3, "current step %d", noteEngine(rig).currentStep());
+
+    g_case = "trigger Advance: switching to Normal and back during a held trigger opens no gate";
+    {
+        auto &seq = noteSequence(rig.project());
+        rig.setCv(1, 3.f);
+        rig.run(10);
+        uint32_t held = noteEngine(rig).tonnetzMoveCount();
+        CHECK(noteEngine(rig).gateOutput(0), "gate low during the trigger");
+        seq.setMode(NoteSequence::Mode::Normal);
+        rig.run(10);
+        seq.setMode(NoteSequence::Mode::Tonnetz);
+        rig.run(10);
+        CHECK(!noteEngine(rig).gateOutput(0), "gate reopened with the trigger still held");
+        CHECK(noteEngine(rig).tonnetzMoveCount() == held, "%d moves", int(noteEngine(rig).tonnetzMoveCount() - held));
+        rig.setCv(1, 0.f);
+        rig.run(10);
+    }
 
     g_case = "trigger Advance: the CV input has 0.1 V of hysteresis around 1 V";
     uint32_t moves = noteEngine(rig).tonnetzMoveCount();
@@ -1363,6 +1404,149 @@ static void testExtraJacksOrder() {
     CHECK(same, "Normal mode jacks differ");
 }
 
+
+//----------------------------------------
+// Home and range
+//----------------------------------------
+
+static void testHomeOctave() {
+    g_case = "Home 3 starts the walk an octave down, and the range follows it";
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        setDirections(s, "++++++++++++++++");
+        s.setTonnetzHomeOctave(3);
+    }));
+    Watch w;
+    play(rig, w, 3);
+    // as from C4 (D#, G#, F), an octave lower
+    CHECK_NOTES(w.notes, std::vector<int>({ 3 - 12, 8 - 12, 5 - 12 }));
+
+    g_case = "the Home row shows the root note and the home octave";
+    NoteSequence s;
+    s.setTonnetzHomeOctave(3);
+    s.setRootNote(-1);
+    FixedStringBuilder<16> str;
+    s.printTonnetzHome(str, 9);
+    CHECK(std::string(str) == "A3", "Home shows %s", (const char *)str);
+}
+
+// Every chord note at every pass stays in [low, high] for a long walk.
+static void checkWalkInRange(Rig &rig, int low, int high, int gates, const char *what) {
+    int outside = 0, gateCount = 0, lowest = 1000, highest = -1000;
+    bool last = false;
+    rig.onPass([&] () {
+        auto &e = noteEngine(rig, 0);
+        auto offset = e.tonnetzOffset();
+        for (int role = 0; role < 3; ++role) {
+            int semitones = e.tonnetz().outputSemitones(role, offset);
+            outside += semitones < low || semitones > high;
+            lowest = std::min(lowest, semitones);
+            highest = std::max(highest, semitones);
+        }
+        bool gate = e.gateOutput(0);
+        gateCount += gate && !last;
+        last = gate;
+    });
+    rig.engine().clockStart();
+    rig.run(gates * StepMs);
+    rig.onPass(nullptr);
+    CHECK(gateCount >= gates - 1, "%s: %d gates", what, gateCount);
+    CHECK(outside == 0, "%s: %d notes outside %d to %d (walk used %d to %d)", what, outside, low, high, lowest, highest);
+    // the walk reached both ends of a range it was free to roam
+    CHECK(highest - lowest >= (high - low) / 2, "%s: walk only used %d to %d of %d to %d", what, lowest, highest, low, high);
+}
+
+static void testRangeLimitsWalk() {
+    struct Case { const char *name; const char *dirs; NoteSequence::TonnetzDirectionSource source; int distance; int down, up; };
+    for (auto c : {
+        Case { "Steps, default range 1 / 1", "+-+-+-+-+-+-+-+-", NoteSequence::TonnetzDirectionSource::Steps, 1, 1, 1 },
+        Case { "Random distance 1, range 1 / 1", "0", NoteSequence::TonnetzDirectionSource::Random, 1, 1, 1 },
+        Case { "Random distance 8, range 1 / 1", "0", NoteSequence::TonnetzDirectionSource::Random, 8, 1, 1 },
+        Case { "Random distance 8, range 0 / 2", "0", NoteSequence::TonnetzDirectionSource::Random, 8, 0, 2 },
+        Case { "Random distance 4, range 2 / 0", "0", NoteSequence::TonnetzDirectionSource::Random, 4, 2, 0 },
+    }) {
+        g_case = c.name;
+        Rig rig(tonnetzTrack([&] (NoteSequence &s, Project &) {
+            setAllGates(s);
+            setDirections(s, c.dirs);
+            s.setTonnetzDirectionSource(c.source);
+            s.setTonnetzDistance(c.distance);
+            s.setTonnetzRangeDown(c.down);
+            s.setTonnetzRangeUp(c.up);
+        }));
+        // home C4 is 0 semitones
+        checkWalkInRange(rig, -12 * c.down, 12 * (c.up + 1), 400, c.name);
+    }
+
+    g_case = "Random turns at the range instead of repeating notes";
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        s.setTonnetzDirectionSource(NoteSequence::TonnetzDirectionSource::Random);
+        s.setTonnetzRangeDown(0);
+        s.setTonnetzRangeUp(0);
+    }));
+    Watch w;
+    play(rig, w, 300);
+    int repeats = 0;
+    for (size_t i = 1; i < w.notes.size(); ++i) {
+        repeats += w.notes[i] == w.notes[i - 1];
+    }
+    CHECK(w.notes.size() >= 299 && repeats == 0, "%d gates, %d repeated notes in the home octave", int(w.notes.size()), repeats);
+}
+
+static void testRangeFollowsTransposeAndFolds() {
+    g_case = "the range moves with the track's octave, and the chord folds into it";
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        s.setTonnetzDirectionSource(NoteSequence::TonnetzDirectionSource::Random);
+        s.setTonnetzDistance(3);
+    }));
+    auto &track = rig.project().track(0).noteTrack();
+    checkWalkInRange(rig, -12, 24, 200, "octave 0");
+    track.setOctave(2);
+    rig.run(20);
+    checkWalkInRange(rig, 12, 48, 200, "octave 2");
+
+    g_case = "narrowing the range folds the chord into it at once";
+    auto &s = noteSequence(rig.project(), 0);
+    s.setTonnetzRangeDown(0);
+    s.setTonnetzRangeUp(1);
+    rig.run(20);
+    auto &e = noteEngine(rig, 0);
+    for (int role = 0; role < 3; ++role) {
+        int semitones = e.tonnetz().outputSemitones(role, e.tonnetzOffset());
+        CHECK(semitones >= 24 && semitones <= 48, "note %d at %d, outside 24 to 48", role, semitones);
+    }
+}
+
+static void testRangeStepsRefuse() {
+    g_case = "with Steps, a move past the range is refused and the note repeats";
+    // + - repeated from C4 climbs; range 0 / 0 is C4 to C5
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        setDirections(s, "+-+-+-+-+-+-+-+-");
+        s.setTonnetzRangeDown(0);
+        s.setTonnetzRangeUp(0);
+    }));
+    Watch w;
+    play(rig, w, 16);
+    // the reference walk with the same range
+    Tonnetz model;
+    model.reset(Grid::Chromatic, StartChord::Major);
+    auto offset = Tonnetz::makeOffset(Grid::Chromatic, 0, 0, 0, 0, 0);
+    std::vector<int> expected;
+    int refused = 0;
+    for (int i = 0; i < 16; ++i) {
+        refused += !model.move(i % 2 ? Tonnetz::Direction::Minus : Tonnetz::Direction::Plus, offset);
+        expected.push_back(model.outputSemitones(model.movedRole(), offset));
+    }
+    CHECK(refused > 0, "the walk never reached the range: the test lost its point");
+    CHECK_NOTES(w.notes, expected);
+    for (int n : w.notes) {
+        CHECK(n >= 0 && n <= 12, "note %d outside C4 to C5", n);
+    }
+}
+
 static void testNormalModeIgnoresTonnetzFields() {
     g_case = "Normal mode plays the same whatever the Tonnetz settings and directions hold";
     for (uint32_t seed = 1; seed <= 12; ++seed) {
@@ -1498,6 +1682,10 @@ int main(int argc, char *argv[]) {
     testTriggerMuteAndHandBack();
     testExtraJacksTable();
     testExtraJacksOrder();
+    testHomeOctave();
+    testRangeLimitsWalk();
+    testRangeFollowsTransposeAndFolds();
+    testRangeStepsRefuse();
 
     std::printf("%s: %d failure(s)\n", g_failures ? "FAILED" : "passed", g_failures);
     return g_failures ? 1 : 0;

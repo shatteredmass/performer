@@ -98,6 +98,9 @@ enum ProjectVersion {
     // added NoteSequence::Step::tonnetzDirection (in previously unused bits)
     Version33 = 33,
 
+    // added NoteSequence Tonnetz home octave, range down and range up
+    Version34 = 34,
+
     // automatically derive latest version
     Last,
     Latest = Last - 1,
