@@ -189,6 +189,9 @@ void TopPage::setMode(Mode mode) {
     case Mode::Monitor:
         setMainPage(pages.monitor);
         break;
+    case Mode::Tonnetz:
+        setMainPage(pages.tonnetz);
+        break;
     case Mode::System:
         if (mode != _lastMode) {
             _manager.pages().confirmation.show("DO YOU REALLY WANT TO ENTER SYSTEM PAGE?", [this] (bool result) {

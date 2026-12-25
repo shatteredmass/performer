@@ -57,6 +57,8 @@ public:
     uint32_t tonnetzMoveCount() const { return _tonnetzMoveCount; }
     // Counts every return to the start chord.
     uint32_t tonnetzRestartCount() const { return _tonnetzRestartCount; }
+    // Root, octave and transpose of the active sequence, for Tonnetz::outputSemitones().
+    Tonnetz::Offset tonnetzOffset() const;
 
 private:
     void triggerStep(uint32_t tick, uint32_t divisor);
@@ -66,7 +68,6 @@ private:
     // Tonnetz
     void tonnetzRestart();
     void tonnetzSync();
-    Tonnetz::Offset tonnetzOffset() const;
     float tonnetzVolts(int role) const;
     void tonnetzMove(Tonnetz::Direction direction);
     // the moves one gate or trigger makes: up to TonnetzDistanceMax

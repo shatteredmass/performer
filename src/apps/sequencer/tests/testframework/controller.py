@@ -54,6 +54,7 @@ pageButtonMap = {
     "sequence" : "step2",
     "track" : "step3",
     "song" : "step4",
+    "tonnetz" : "step5",
     "monitor" : "step8",
     "overview" : "prev"
 }
