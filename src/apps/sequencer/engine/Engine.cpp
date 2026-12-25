@@ -28,6 +28,12 @@ Engine::Engine(Model &model, ClockTimer &clockTimer, Adc &adc, Dac &dac, Dio &di
     _usbMidi.setDisconnectHandler([this] () { usbMidiDisconnect(); });
 
     _midiMonitoring.inputChanged(_project);
+
+    _project.watch([this] (Project::Event event) {
+        if (event == Project::ProjectRead || event == Project::ProjectCleared) {
+            _envelopeProjectChanged = true;
+        }
+    });
 }
 
 void Engine::init() {
@@ -38,9 +44,12 @@ void Engine::init() {
     initClock();
     updateClockSetup();
 
+    _passMs = os::ticks() / os::time::ms(1);
+
     // setup track engines
     updateTrackSetups();
     reset();
+    resetEnvelopeTransport();
 
     _lastSystemTicks = os::ticks();
 }
@@ -55,6 +64,7 @@ void Engine::update() {
     uint32_t systemTicks = os::ticks();
     float dt = (0.001f * (systemTicks - _lastSystemTicks)) / os::time::ms(1);
     _lastSystemTicks = systemTicks;
+    _passMs = systemTicks / os::time::ms(1);
 
     // suspending
     if (_requestSuspend != _suspended) {
@@ -101,6 +111,9 @@ void Engine::update() {
         case Clock::Reset:
             // DBG("RESET");
             reset();
+            // only a real Reset reaches Envelope Tracks (Clock::Start must not stop their Runs);
+            // applied after updateTrackSetups(), when every track engine matches its track
+            _envelopeResetPending = true;
             _state.setRunning(false);
             break;
         }
@@ -115,6 +128,21 @@ void Engine::update() {
 
     // update track setups
     updateTrackSetups();
+
+    // project loaded: Envelope Tracks behave as after Reset (Auto Start fires); nothing to replay
+    if (_envelopeProjectChanged) {
+        _envelopeProjectChanged = false;
+        _envelopeResetPending = false;
+        resetEnvelopeTransport();
+    } else {
+        // a late pass (engine suspended or locked): play the missed time first, as if no pass
+        // had been missed, then apply a Reset that came in meanwhile
+        replayEnvelopeTracks(_passMs);
+        if (_envelopeResetPending) {
+            _envelopeResetPending = false;
+            resetEnvelopeTransport();
+        }
+    }
 
     // update play state
     updatePlayState(false);
@@ -157,6 +185,8 @@ void Engine::update() {
     for (auto trackEngine : _trackEngines) {
         trackEngine->update(dt);
     }
+
+    drainEnvelopeTriggers(_passMs);
 
     _midiOutputEngine.update();
 
@@ -314,6 +344,12 @@ bool Engine::trackEnginesConsistent() const {
     return true;
 }
 
+void Engine::queueEnvelopeTrigger(int trackIndex) {
+    if (trackIndex >= 0 && trackIndex < CONFIG_TRACK_COUNT) {
+        _pendingEnvelopeTriggers |= (1 << trackIndex);
+    }
+}
+
 bool Engine::sendMidi(MidiPort port, uint8_t cable, const MidiMessage &message) {
     switch (port) {
     case MidiPort::Midi:
@@ -391,6 +427,9 @@ void Engine::updateTrackSetups() {
             case Track::TrackMode::MidiCv:
                 trackEngine = trackContainer.create<MidiCvTrackEngine>(*this, _model, track, linkedTrackEngine);
                 break;
+            case Track::TrackMode::Envelope:
+                trackEngine = trackContainer.create<EnvelopeTrackEngine>(*this, _model, track, linkedTrackEngine);
+                break;
             case Track::TrackMode::Last:
                 break;
             }
@@ -431,6 +470,76 @@ void Engine::reset() {
     }
 
     _midiOutputEngine.reset();
+}
+
+// Plays Segment boundaries that fell between the last engine pass and this one (the engine was
+// suspended or locked), in time order across all tracks: advance every track to the earliest
+// boundary, deliver the Triggers its Events sent, repeat. That is exactly what the missed passes
+// would have done, so Runs keep their timing and chains take the same course. Boundaries at
+// nowMs are left to this pass's track updates. In a pass that isn't late there is nothing to do.
+// Ends: each step moves time forward, since a Run started at a step ends after it. At most
+// MaxEnvelopeReplaySteps steps; whatever is left is caught up by the track updates.
+void Engine::replayEnvelopeTracks(uint32_t nowMs) {
+    // Triggers queued from outside the engine while it was away take effect now, not in the past
+    uint8_t external = _pendingEnvelopeTriggers;
+    _pendingEnvelopeTriggers = 0;
+
+    for (int step = 0; ; ++step) {
+        bool due = false;
+        uint32_t stepMs = 0;
+        for (auto trackEngine : _trackEngines) {
+            if (trackEngine->trackMode() == Track::TrackMode::Envelope) {
+                uint32_t boundaryMs;
+                if (trackEngine->as<EnvelopeTrackEngine>().nextBoundary(boundaryMs) &&
+                    int32_t(boundaryMs - nowMs) < 0 && (!due || int32_t(boundaryMs - stepMs) < 0)) {
+                    due = true;
+                    stepMs = boundaryMs;
+                }
+            }
+        }
+        if (!due) {
+            break;
+        }
+        if (step == MaxEnvelopeReplaySteps) {
+            ++_envelopeReplayTruncations;
+            break;
+        }
+        for (auto trackEngine : _trackEngines) {
+            if (trackEngine->trackMode() == Track::TrackMode::Envelope) {
+                trackEngine->as<EnvelopeTrackEngine>().advance(stepMs);
+            }
+        }
+        drainEnvelopeTriggers(stepMs);
+    }
+
+    _pendingEnvelopeTriggers |= external;
+}
+
+// Delivers Triggers from Events in the same instant (timeMs). A Trigger that starts a Run fires
+// Start, which can queue more Triggers; the loop ends because a track that has started a Run is
+// busy, so at most CONFIG_TRACK_COUNT Runs start per call.
+void Engine::drainEnvelopeTriggers(uint32_t timeMs) {
+    while (_pendingEnvelopeTriggers) {
+        for (int trackIndex = 0; trackIndex < CONFIG_TRACK_COUNT; ++trackIndex) {
+            uint8_t bit = 1 << trackIndex;
+            if (_pendingEnvelopeTriggers & bit) {
+                _pendingEnvelopeTriggers &= ~bit;
+                auto trackEngine = _trackEngines[trackIndex];
+                if (trackEngine->trackMode() == Track::TrackMode::Envelope) {
+                    trackEngine->as<EnvelopeTrackEngine>().trigger(timeMs);
+                }
+            }
+        }
+    }
+}
+
+void Engine::resetEnvelopeTransport() {
+    _pendingEnvelopeTriggers = 0;
+    for (auto trackEngine : _trackEngines) {
+        if (trackEngine->trackMode() == Track::TrackMode::Envelope) {
+            trackEngine->as<EnvelopeTrackEngine>().resetTransport();
+        }
+    }
 }
 
 void Engine::updatePlayState(bool ticked) {

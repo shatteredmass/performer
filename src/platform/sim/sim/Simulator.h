@@ -31,6 +31,8 @@ public:
     const TargetState &targetState() const { return _targetState; }
 
     double ticks();
+    // test hook: start the tick counter elsewhere, e.g. just before the 32-bit wrap
+    void setTicks(uint32_t ticks) { _tick = ticks; }
 
     typedef std::function<void()> UpdateCallback;
 
