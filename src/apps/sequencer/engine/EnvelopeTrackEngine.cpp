@@ -84,9 +84,10 @@ void EnvelopeTrackEngine::changePattern() {
 }
 
 bool EnvelopeTrackEngine::gateOutput(int index) const {
-    if (mute()) {
-        return false;
-    }
+    return !mute() && unmutedGate();
+}
+
+bool EnvelopeTrackEngine::unmutedGate() const {
     switch (_envelopeTrack.gateMode()) {
     case EnvelopeTrack::GateMode::Busy:
         return _runActive;

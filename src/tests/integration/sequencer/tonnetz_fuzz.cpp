@@ -4,7 +4,9 @@
 // settings, grids, roots, octaves, swing, fills, links, run modes) and plays
 // them for simulated minutes while throwing random live changes at them:
 // transport, pattern changes, mutes, fills, root/octave/transpose, grid, start
-// chord and mode switches, step edits and step holds.
+// chord and mode switches, step edits and step holds, and the stage 3
+// settings: Random and CV directions, and trigger Advance from CV inputs (which
+// the fuzz toggles every few tens of ms) and other tracks' gates.
 //
 // After every engine pass, each Tonnetz track is checked against a shadow walk
 // made with Tonnetz.h from what the engine did: after a restart the walk must
@@ -12,6 +14,10 @@
 // direction with the edge check at the track's current offset. The chord,
 // shape, last move, grid position and moved note must all match exactly.
 // Every note heard on a gate rise must be one the walk produced, inside +-5 V.
+// Steps and CV input directions are followed exactly; Random and CV Out are
+// checked for move counts and then taken from the engine. A walk advanced by
+// triggers must make one gate's moves per rising edge, its gate must follow a
+// CV trigger, and it may only restart on Reset, a pattern or setting change.
 //
 //   tonnetz_fuzz                         20 seeds, 5 simulated minutes each
 //   tonnetz_fuzz --seeds 100 --minutes 2
@@ -30,6 +36,10 @@ struct Shadow {
     uint32_t lastModeChangeMs = 0;
     uint32_t lastModeChangeTick = 0;   // engine tick: a stopped transport keeps old notes queued
     bool wasTonnetz = false;
+    float prevCv = 0.f;             // CV Read = Slope
+    Dir prevSlope = Dir::Plus;
+    bool inexactSince = false;      // the walk followed Random or CV Out at lastInexactTick
+    uint32_t lastInexactTick = 0;
 };
 
 struct Stats {
@@ -40,6 +50,7 @@ struct Stats {
     uint64_t rises = 0;
     uint64_t risesChecked = 0;
     uint64_t events = 0;
+    uint64_t triggerChecks = 0;
 };
 
 static Stats g_stats;
@@ -61,8 +72,18 @@ public:
 
         uint32_t endMs = rig.now() + uint32_t(minutes) * 60000;
         while (rig.now() < endMs && g_failures < 20) {
-            int wait = int(pick(20, 1500));
-            rig.run(wait);
+            // CV inputs change every few tens of ms: triggers for Advance, values for directions
+            for (int wait = int(pick(20, 1500)); wait > 0 && g_failures < 20; ) {
+                int chunk = std::min(wait, int(pick(5, 80)));
+                rig.run(chunk);
+                wait -= chunk;
+                if (chance(30)) {
+                    int channel = int(pick(0, 3));
+                    float volts = chance(15) ? 0.8f + 0.01f * pick(0, 40) :
+                                  chance(50) ? 0.1f * pick(20, 50) : -0.1f * pick(0, 50);
+                    rig.setCv(channel, volts);
+                }
+            }
             randomEvent();
         }
         _rig = nullptr;
@@ -110,7 +131,23 @@ private:
         s.setMode(chance(75) ? NoteSequence::Mode::Tonnetz : NoteSequence::Mode::Normal);
         s.setTonnetzGrid(Grid(pick(0, int(Grid::Last) - 1)));
         s.setTonnetzStartChord(StartChord(pick(0, 1)));
+        randomizeStage3(s);
         randomizeSteps(s);
+    }
+
+    void randomizeStage3(NoteSequence &s) {
+        using Source = NoteSequence::TonnetzDirectionSource;
+        using Advance = NoteSequence::TonnetzAdvance;
+        int r = int(pick(0, 99));
+        s.setTonnetzDirectionSource(r < 45 ? Source::Steps : r < 60 ? Source::Random :
+                                    r < 85 ? Source(int(Source::CvIn1) + pick(0, 3)) : Source(int(Source::CvOut1) + pick(0, 7)));
+        s.setTonnetzDistance(int(pick(1, NoteSequence::TonnetzDistanceMax)));
+        s.setTonnetzCvRead(NoteSequence::TonnetzCvRead(pick(0, 1)));
+        s.setTonnetzZeroZone(int(pick(0, 31)));
+        r = int(pick(0, 99));
+        auto advance = r < 65 ? Advance::Sequence : r < 85 ? Advance(int(Advance::CvIn1) + pick(0, 3)) : Advance(int(Advance::Track1) + pick(0, 7));
+        // the UI never offers a track its own gate
+        s.setTonnetzAdvance(s.isOwnTrack(advance) ? Advance::Sequence : advance);
     }
 
     void buildProject(Project &p) {
@@ -152,7 +189,7 @@ private:
         auto &seq = track.sequence(p.playState().trackState(t).pattern());
         ++g_stats.events;
 
-        int kind = int(pick(0, 19));
+        int kind = int(pick(0, 21));
         _log.push_back({ rig.now(), "kind " + std::to_string(kind) + " track " + std::to_string(t) });
         if (_log.size() > 12) {
             _log.pop_front();
@@ -166,7 +203,11 @@ private:
                 rig.engine().clockContinue();
             } else {
                 rig.engine().clockStart();
-                expectRestartAll("play");
+                for (int i = 0; i < CONFIG_TRACK_COUNT; ++i) {
+                    if (!triggered(i)) {
+                        expectRestart(i, "play");
+                    }
+                }
             }
             break;
         case 1:
@@ -257,6 +298,11 @@ private:
         case 19:
             p.setRootNote(int(pick(0, 11)));
             break;
+        case 20:
+        case 21:
+            // direction source, distance, CV read, zero zone, advance: none of these restart
+            randomizeStage3(seq);
+            break;
         }
     }
 
@@ -306,7 +352,7 @@ private:
                 leader = rig.project().track(leader).linkTrack();
             }
             uint32_t resetDivisor = noteEngine(rig, leader).sequence().resetMeasure() * rig.engine().measureDivisor();
-            if (resetDivisor > 0 && running && _prevRunning && tick > _prevTick &&
+            if (!triggered(t) && resetDivisor > 0 && running && _prevRunning && tick > _prevTick &&
                 tick / resetDivisor != _prevTick / resetDivisor) {
                 expectRestart(t, "reset measure");
                 _expectRestart[t] = sh.restarts + 1;
@@ -327,22 +373,62 @@ private:
             uint32_t restarts = e.tonnetzRestartCount();
             if (restarts != sh.restarts) {
                 g_stats.restarts += restarts - sh.restarts;
+                // a walk advanced by triggers ignores Play and Reset Measure
+                CHECK(!triggered(t) || _allowRestart[t], "seed %u track %d t=%u: triggered walk restarted with no Reset, pattern or setting change",
+                    _seed, t, rig.now());
                 // a restart uses the active sequence's grid and start chord
                 CHECK(e.tonnetz().grid() == seq.tonnetzGrid(), "seed %u track %d: restarted on grid %d, sequence grid %d", _seed, t, int(e.tonnetz().grid()), int(seq.tonnetzGrid()));
                 sh.walk.reset(seq.tonnetzGrid(), seq.tonnetzStartChord());
+                sh.prevCv = 0.f;
+                sh.prevSlope = Dir::Plus;
                 sh.restarts = restarts;
             }
+            _allowRestart[t] = false;
 
             // the engine folds the chord back inside +-5 V at the start of every pass
             sh.walk.fold(offsetFor(t));
 
             uint32_t moves = e.tonnetzMoveCount();
             int n = int(moves - sh.moves);
+            const int movesThisPass = n;
             if (n > 0) {
+                using Source = NoteSequence::TonnetzDirectionSource;
                 CHECK(seq.isTonnetz(), "seed %u track %d: %d moves in Normal mode", _seed, t, n);
-                CHECK(n <= 4, "seed %u track %d: %d moves in one pass", _seed, t, n);
-                auto dir = seq.step(e.currentStep()).tonnetzDirection();
+                auto source = seq.tonnetzDirectionSource();
+                // one gate per pass: up to 4 ratchet hits from the sequence, one rising edge from a trigger
+                int perGate = source == Source::Random ? seq.tonnetzDistance() : 1;
+                CHECK(n <= (triggered(t) ? 1 : 4) * perGate, "seed %u track %d: %d moves in one pass (%s, %d per gate)",
+                    _seed, t, n, triggered(t) ? "trigger" : "sequence", perGate);
                 auto offset = offsetFor(t);
+                bool exact = source != Source::Random && source < Source::CvOut1;
+                Dir dir = Dir::Back;
+                if (source == Source::Steps) {
+                    dir = seq.step(e.currentStep()).tonnetzDirection();
+                } else if (exact) {
+                    float v = rig.engine().cvInput().channel(int(source) - int(Source::CvIn1));
+                    if (seq.tonnetzCvRead() == NoteSequence::TonnetzCvRead::Level) {
+                        float zone = seq.tonnetzZeroZoneVolts();
+                        dir = v > zone ? Dir::Plus : v < -zone ? Dir::Minus : Dir::Back;
+                    } else {
+                        dir = v > sh.prevCv ? Dir::Plus : v < sh.prevCv ? Dir::Minus : sh.prevSlope;
+                        sh.prevCv = v;
+                        sh.prevSlope = dir;
+                    }
+                } else {
+                    // Random, or a CV Out read mid-pass: take the engine's walk, which is checked for
+                    // range here and for shape by the unit tests; notes heard are not checked for a while
+                    sh.walk = e.tonnetz();
+                    sh.lastInexactTick = rig.engine().tick();
+                    sh.inexactSince = true;
+                    n = 0;
+                    float volts = sh.walk.outputSemitones(sh.walk.movedRole(), offset) / 12.f;
+                    CHECK(volts >= -5.f - 1e-6f && volts <= 5.f + 1e-6f, "seed %u track %d: note at %f V, past the edge", _seed, t, volts);
+                    sh.produced.push_back(volts);
+                    if (sh.produced.size() > 32) {
+                        sh.produced.pop_front();
+                    }
+                    g_stats.moves += moves - sh.moves;
+                }
                 for (int m = 0; m < n; ++m) {
                     bool moved = sh.walk.move(dir, offset);
                     g_stats.refused += moved ? 0 : 1;
@@ -377,6 +463,17 @@ private:
                 sh.walk = e.tonnetz();
             }
 
+            // a CV trigger's gate opens with a move on a rising edge and closes when the input falls
+            // below 0.9 V; an input that was already high when chosen opens nothing
+            if (triggered(t) && seq.tonnetzAdvance() <= NoteSequence::TonnetzAdvance::CvIn4 && !_monitoring[t]) {
+                float v = rig.engine().cvInput().channel(int(seq.tonnetzAdvance()) - int(NoteSequence::TonnetzAdvance::CvIn1));
+                // activity is the gate before mute: unmuting during a held trigger may open the output
+                bool active = e.activity();
+                CHECK(!active || v > 0.9f, "seed %u track %d t=%u: gate high with the trigger input at %f V", _seed, t, rig.now(), v);
+                CHECK(!active || _lastActivity[t] || movesThisPass > 0, "seed %u track %d t=%u: gate opened with no move", _seed, t, rig.now());
+                ++g_stats.triggerChecks;
+            }
+
             // notes heard
             bool gate = e.gateOutput(0);
             if (gate && !_lastGate[t]) {
@@ -387,6 +484,9 @@ private:
                 // (two bars), or a tick count that went back (Start and Reset clear the queues)
                 uint32_t tick = rig.engine().tick();
                 bool modeSettled = tick < sh.lastModeChangeTick || tick - sh.lastModeChangeTick > 2 * 4 * CONFIG_PPQN;
+                // after Random or CV Out moves, ratchet notes the fuzz cannot know may still be queued
+                bool exactSettled = !sh.inexactSince || tick < sh.lastInexactTick || tick - sh.lastInexactTick > 2 * 4 * CONFIG_PPQN;
+                modeSettled = modeSettled && exactSettled;
                 bool settled = seq.isTonnetz() && !muted && modeSettled && !_monitoring[t] &&
                     e.sequence().isTonnetz() && rig.project().track(t).noteTrack().slideTime() == 0 && !sh.produced.empty();
                 if (settled) {
@@ -414,6 +514,7 @@ private:
                 }
             }
             _lastGate[t] = gate;
+            _lastActivity[t] = e.activity();
         }
         _prevTick = tick;
         _prevRunning = running;
@@ -424,10 +525,12 @@ private:
     Rig *_rig = nullptr;
     Shadow _shadow[CONFIG_TRACK_COUNT];
     bool _lastGate[CONFIG_TRACK_COUNT] = {};
+    bool _lastActivity[CONFIG_TRACK_COUNT] = {};
     bool _monitoring[CONFIG_TRACK_COUNT] = {};
     std::deque<std::pair<uint32_t, std::string>> _log;
     // restarts the fuzz predicts from what it did: checked on the next pass
     int64_t _expectRestart[CONFIG_TRACK_COUNT];
+    bool _allowRestart[CONFIG_TRACK_COUNT] = {};
     const char *_expectWhy[CONFIG_TRACK_COUNT] = {};
     uint32_t _prevTick = 0;
     bool _prevRunning = false;
@@ -435,6 +538,12 @@ private:
     void expectRestart(int t, const char *why) {
         _expectRestart[t] = int64_t(noteEngine(*_rig, t).tonnetzRestartCount()) + 1;
         _expectWhy[t] = why;
+        _allowRestart[t] = true;
+    }
+
+    bool triggered(int t) {
+        const auto &seq = noteEngine(*_rig, t).sequence();
+        return seq.isTonnetz() && seq.tonnetzAdvance() != NoteSequence::TonnetzAdvance::Sequence;
     }
     void expectRestartAll(const char *why) {
         for (int t = 0; t < CONFIG_TRACK_COUNT; ++t) {
@@ -467,10 +576,10 @@ int main(int argc, char *argv[]) {
     }
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 
-    std::printf("seeds %d x %d min: %llu passes, %llu moves (%llu refused), %llu restarts, %llu gates (%llu checked), %llu events, %.1f s\n",
+    std::printf("seeds %d x %d min: %llu passes, %llu moves (%llu refused), %llu restarts, %llu gates (%llu checked), %llu events, %llu trigger gate checks, %.1f s\n",
         seeds, minutes, (unsigned long long)g_stats.passes, (unsigned long long)g_stats.moves, (unsigned long long)g_stats.refused,
         (unsigned long long)g_stats.restarts, (unsigned long long)g_stats.rises, (unsigned long long)g_stats.risesChecked,
-        (unsigned long long)g_stats.events, secs);
+        (unsigned long long)g_stats.events, (unsigned long long)g_stats.triggerChecks, secs);
     std::printf("%s: %d failure(s)\n", g_failures ? "FAILED" : "passed", g_failures);
     return g_failures ? 1 : 0;
 }

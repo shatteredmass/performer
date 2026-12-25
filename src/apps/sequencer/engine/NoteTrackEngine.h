@@ -32,6 +32,7 @@ public:
 
     virtual bool activity() const override { return _activity; }
     virtual bool gateOutput(int index) const override { return _gateOutput; }
+    virtual bool unmutedGate() const override { return _activity; }
     virtual float cvOutput(int index) const override { return _cvOutput; }
     virtual float sequenceProgress() const override {
         return _currentStep < 0 ? 0.f : float(_currentStep - _sequence->firstStep()) / (_sequence->lastStep() - _sequence->firstStep());
@@ -44,6 +45,10 @@ public:
     int currentRecordStep() const { return _stepRecorder.stepIndex(); }
 
     void setMonitorStep(int index);
+
+    // Transport Reset (not Play) and project load: a walk advanced by triggers
+    // returns to the start only here and on a pattern change.
+    void resetTransport();
 
     // Tonnetz walk of the active sequence. Only meaningful while the active
     // sequence is in Tonnetz mode.
@@ -64,6 +69,13 @@ private:
     Tonnetz::Offset tonnetzOffset() const;
     float tonnetzVolts(int role) const;
     void tonnetzMove(Tonnetz::Direction direction);
+    // the moves one gate or trigger makes: up to TonnetzDistanceMax
+    int tonnetzPlan(Tonnetz::Direction stepDirection, Tonnetz::Direction *plan);
+    void tonnetzApply(const Tonnetz::Direction *plan, int count);
+    Tonnetz::Direction tonnetzCvDirection();
+    bool tonnetzTriggered() const;
+    bool tonnetzAdvanceLevel() const;
+    void tonnetzUpdateTrigger();
 
     bool fill() const {
         return (_noteTrack.fillMuted() || !TrackEngine::mute()) ? TrackEngine::fill() : false;
@@ -98,6 +110,16 @@ private:
     uint32_t _tonnetzRestartCount = 0;
     Tonnetz::StartChord _tonnetzStartChord = Tonnetz::StartChord::Major;
     bool _tonnetzActive = false;
+    // trigger advance: the source level, whether this track's gate follows it,
+    // and the step pointer used by Direction = Steps
+    bool _tonnetzAdvanceHigh = false;
+    bool _tonnetzGateLatched = false;   // high from a trigger that moved until the source falls
+    NoteSequence::TonnetzAdvance _tonnetzAdvanceSource = NoteSequence::TonnetzAdvance::Sequence;
+    bool _tonnetzGateFollows = false;
+    SequenceState _tonnetzStepState;
+    // CV Read = Slope: the reading and direction at the previous gate
+    float _tonnetzPrevCv = 0.f;
+    Tonnetz::Direction _tonnetzPrevSlope = Tonnetz::Direction::Plus;
 
     struct Gate {
         uint32_t tick;

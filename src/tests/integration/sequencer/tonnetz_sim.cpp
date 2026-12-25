@@ -9,6 +9,7 @@
 #include "tonnetz_rig.h"
 
 #include "ui/model/NoteSequenceListModel.h"
+#include "model/ClipBoard.h"
 
 #include <algorithm>
 #include <random>
@@ -832,9 +833,41 @@ static void testListModel() {
     int normalRows = model.rows();
     CHECK(normalRows == int(NoteSequenceListModel::Mode) + 1, "Normal shows up to Mode: %d rows", normalRows);
     s.setMode(NoteSequence::Mode::Tonnetz);
-    CHECK(model.rows() == normalRows + 2, "Tonnetz Chromatic adds Grid and Start Chord: %d", model.rows());
+    auto names = [&] () {
+        std::string all;
+        for (int row = normalRows; row < model.rows(); ++row) {
+            FixedStringBuilder<32> name;
+            model.cell(row, 0, name);
+            all += std::string(name) + "|";
+        }
+        return all;
+    };
+    CHECK(names() == "Grid|Start Chord|Advance|Direction|", "Tonnetz Chromatic rows: %s", names().c_str());
     s.setTonnetzGrid(Grid::Dorian);
-    CHECK(model.rows() == normalRows + 1, "keyed grid hides Start Chord: %d", model.rows());
+    CHECK(names() == "Grid|Advance|Direction|", "keyed grid hides Start Chord: %s", names().c_str());
+    s.setTonnetzDirectionSource(NoteSequence::TonnetzDirectionSource::Random);
+    CHECK(names() == "Grid|Advance|Direction|Distance|", "Random adds Distance: %s", names().c_str());
+    s.setTonnetzDirectionSource(NoteSequence::TonnetzDirectionSource::CvIn2);
+    CHECK(names() == "Grid|Advance|Direction|CV Read|Zero Zone|", "CV Level adds CV Read and Zero Zone: %s", names().c_str());
+    s.setTonnetzCvRead(NoteSequence::TonnetzCvRead::Slope);
+    CHECK(names() == "Grid|Advance|Direction|CV Read|", "Slope hides Zero Zone: %s", names().c_str());
+    s.setTonnetzDirectionSource(NoteSequence::TonnetzDirectionSource::CvOut8);
+    CHECK(names() == "Grid|Advance|Direction|CV Read|", "CV Out reads CV too: %s", names().c_str());
+
+    {
+        // Advance skips the sequence's own track
+        Rig rig([] (Project &) {});
+        auto &s3 = noteSequence(rig.project(), 2);
+        s3.setTonnetzAdvance(NoteSequence::TonnetzAdvance::Track2);
+        s3.editTonnetzAdvance(1, false);
+        CHECK(s3.tonnetzAdvance() == NoteSequence::TonnetzAdvance::Track4, "Track 2 +1 skips own Track 3: %d", int(s3.tonnetzAdvance()));
+        s3.editTonnetzAdvance(-1, false);
+        CHECK(s3.tonnetzAdvance() == NoteSequence::TonnetzAdvance::Track2, "Track 4 -1 skips own Track 3: %d", int(s3.tonnetzAdvance()));
+        auto &s8 = noteSequence(rig.project(), 7);
+        s8.setTonnetzAdvance(NoteSequence::TonnetzAdvance::Track7);
+        s8.editTonnetzAdvance(5, false);
+        CHECK(s8.tonnetzAdvance() == NoteSequence::TonnetzAdvance::Track7, "own Track 8 at the end is never reached: %d", int(s8.tonnetzAdvance()));
+    }
     // every row names something and prints a value; rows past the end are harmless
     for (int row = -1; row <= model.rows() + 2; ++row) {
         FixedStringBuilder<32> name, value;
@@ -851,6 +884,390 @@ static void testListModel() {
     CHECK(!s.isTonnetz() && model.rows() == normalRows, "mode row edits mode");
     model.setIndexed(modeRow, 1);
     CHECK(s.isTonnetz(), "indexed mode");
+}
+
+
+//----------------------------------------
+// Stage 3: Random, CV directions, trigger Advance
+//----------------------------------------
+
+using Source = NoteSequence::TonnetzDirectionSource;
+using Advance = NoteSequence::TonnetzAdvance;
+
+// Counts the moves made between gate rises.
+struct MoveWatch {
+    int track = 0;
+    bool lastGate = false;
+    uint32_t lastCount = 0;
+    std::vector<int> perRise;
+
+    void pass(Rig &rig) {
+        auto &e = noteEngine(rig, track);
+        bool gate = e.gateOutput(0);
+        if (gate && !lastGate) {
+            perRise.push_back(int(e.tonnetzMoveCount() - lastCount));
+            lastCount = e.tonnetzMoveCount();
+        }
+        lastGate = gate;
+    }
+};
+
+static void testRandomDistance() {
+    for (int distance : { 1, 2, 8 }) {
+        g_case = "Random makes 1 to Distance moves per gate, each count turning up";
+        Rig rig(tonnetzTrack([distance] (NoteSequence &s, Project &) {
+            setAllGates(s);
+            s.setTonnetzDirectionSource(Source::Random);
+            s.setTonnetzDistance(distance);
+        }));
+        MoveWatch m;
+        Watch w;
+        rig.onPass([&] () { m.pass(rig); w.pass(rig); });
+        rig.engine().clockStart();
+        rig.run(400 * StepMs - 10);
+        CHECK(m.perRise.size() >= 400, "distance %d: %d gates", distance, int(m.perRise.size()));
+        std::vector<int> seen(NoteSequence::TonnetzDistanceMax + 2, 0);
+        for (int n : m.perRise) {
+            CHECK(n >= 1 && n <= distance, "distance %d: %d moves in one gate", distance, n);
+            seen[std::min(std::max(n, 0), NoteSequence::TonnetzDistanceMax + 1)]++;
+        }
+        for (int n = 1; n <= distance; ++n) {
+            CHECK(seen[n] > 400 / distance / 3, "distance %d: %d moves turned up only %d times", distance, n, seen[n]);
+        }
+        for (float cv : w.cvs) {
+            CHECK(cv >= -5.f - 1e-6f && cv <= 5.f + 1e-6f, "CV %f past +-5 V", cv);
+        }
+    }
+
+    g_case = "a random step rolls once and its ratchets repeat the same moves";
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        for (int i = 0; i < 16; ++i) {
+            s.step(i).setRetrigger(2);
+            s.step(i).setLength(NoteSequence::Length::Max);
+        }
+        s.setTonnetzDirectionSource(Source::Random);
+        s.setTonnetzDistance(4);
+    }));
+    MoveWatch m;
+    rig.onPass([&] () { m.pass(rig); });
+    rig.engine().clockStart();
+    rig.run(64 * StepMs - 10);
+    CHECK(m.perRise.size() >= 3 * 64, "%d hits", int(m.perRise.size()));
+    // a step's moves are all made when it triggers, so its first hit sees 3 x the roll
+    int varied = 0;
+    for (size_t i = 0; i + 2 < m.perRise.size(); i += 3) {
+        int total = m.perRise[i];
+        CHECK(total % 3 == 0 && total >= 3 && total <= 12 && m.perRise[i + 1] == 0 && m.perRise[i + 2] == 0,
+            "step %d: hits saw %d, %d, %d moves", int(i / 3), m.perRise[i], m.perRise[i + 1], m.perRise[i + 2]);
+        varied += total != m.perRise[0];
+    }
+    CHECK(varied > 0, "every step made the same number of moves");
+}
+
+// Plays one step per entry, setting CV input 1 just before each step.
+static void playWithCv(Rig &rig, const std::vector<float> &volts, int channel = 0) {
+    rig.setCv(channel, volts[0]);
+    rig.run(5);
+    rig.engine().clockStart();
+    rig.run(StepMs - 20);
+    for (size_t i = 1; i < volts.size(); ++i) {
+        rig.setCv(channel, volts[i]);
+        rig.run(StepMs);
+    }
+}
+
+static void testCvLevel() {
+    g_case = "CV Level: above the zero zone is +, below is -, inside is 0";
+    std::vector<float> volts = { 2.f, 0.f, -2.f, 0.4f, 0.6f, -0.6f, -0.4f, 3.f };
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        s.setTonnetzDirectionSource(Source::CvIn1);
+    }));
+    Watch w;
+    rig.onPass([&] () { w.pass(rig); });
+    playWithCv(rig, volts);
+    CHECK_NOTES(w.notes, referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("+0-0+-0+", 8)));
+
+    g_case = "CV Level: a zero zone of 0 V makes anything above 0 V a +";
+    Rig rig2(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        s.setTonnetzDirectionSource(Source::CvIn3);
+        s.setTonnetzZeroZone(0);
+    }));
+    Watch w2;
+    rig2.onPass([&] () { w2.pass(rig2); });
+    playWithCv(rig2, { 0.1f, -0.1f, 0.1f, 4.f }, 2);
+    CHECK_NOTES(w2.notes, referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("+-++", 4)));
+}
+
+static void testCvSlope() {
+    g_case = "CV Slope: rising is +, falling is -, steady repeats; a restart compares with 0 V again";
+    std::vector<float> volts = { 1.f, 1.f, 0.5f, 0.5f, 2.f, -1.f, -1.f, 3.f };
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        s.setTonnetzDirectionSource(Source::CvIn2);
+        s.setTonnetzCvRead(NoteSequence::TonnetzCvRead::Slope);
+    }));
+    Watch w;
+    rig.onPass([&] () { w.pass(rig); });
+    playWithCv(rig, volts, 1);
+    CHECK_NOTES(w.notes, referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("++--+--+", 8)));
+
+    // after a reset the first gate compares with 0 V, not the last 3 V: 1 V is rising
+    rig.engine().clockReset();
+    rig.run(50);
+    w.clear();
+    playWithCv(rig, { 1.f, 1.f }, 1);
+    CHECK_NOTES(w.notes, referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("++", 2)));
+}
+
+static void testCvOutSource() {
+    g_case = "CV Out: another track's CV jack steers the walk";
+    Rig rig([] (Project &p) {
+        // track 1 (Normal) sends +1 V, -1 V, ... on CV Out 1, one note per two 16ths
+        auto &source = noteSequence(p, 0);
+        source.setDivisor(24);
+        for (int i = 0; i < 16; ++i) {
+            source.step(i).setGate(true);
+            source.step(i).setNote(i % 2 ? -12 : 12);
+        }
+        // track 2 reads it on its odd steps, away from track 1's changes
+        auto &s = noteSequence(p, 1);
+        s.setMode(NoteSequence::Mode::Tonnetz);
+        for (int i = 0; i < 16; ++i) {
+            s.step(i).setGate(i % 2 == 1);
+        }
+        s.setTonnetzDirectionSource(Source::CvOut1);
+    });
+    Watch w;
+    w.track = 1;
+    rig.onPass([&] () { w.pass(rig); });
+    rig.engine().clockStart();
+    rig.run(16 * StepMs - 10);
+    CHECK_NOTES(w.notes, referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("+-", 8)));
+}
+
+// A trigger on a CV input: high, then low.
+static void pulse(Rig &rig, int channel, int highMs = 20, int lowMs = 40) {
+    rig.setCv(channel, 5.f);
+    rig.run(highMs);
+    rig.setCv(channel, 0.f);
+    rig.run(lowMs);
+}
+
+static void testTriggerCvIn() {
+    g_case = "trigger Advance: every CV trigger moves, through the steps, gates ignored, gate follows the trigger";
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setAllGates(s, false);
+        setDirections(s, "+-0+");
+        s.setLastStep(3);
+        s.setTonnetzAdvance(Advance::CvIn2);
+    }));
+    Watch w;
+    int gateMs = 0;
+    rig.onPass([&] () { w.pass(rig); gateMs += noteEngine(rig).gateOutput(0); });
+    rig.run(50);
+    for (int i = 0; i < 8; ++i) {
+        pulse(rig, 1);
+    }
+    CHECK_NOTES(w.notes, referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("+-0+", 8)));
+    CHECK(w.notes.size() == 8, "%d gates for 8 triggers", int(w.notes.size()));
+    CHECK(gateMs >= 8 * 18 && gateMs <= 8 * 22, "gate high %d ms for 8 x 20 ms triggers", gateMs);
+    CHECK(noteEngine(rig).currentStep() == 3, "current step %d", noteEngine(rig).currentStep());
+
+    g_case = "trigger Advance: the CV input has 0.1 V of hysteresis around 1 V";
+    uint32_t moves = noteEngine(rig).tonnetzMoveCount();
+    for (float v : { 1.5f, 0.95f, 1.05f, 0.95f, 1.2f, 0.5f, 1.5f, 0.f }) {
+        rig.setCv(1, v);
+        rig.run(10);
+    }
+    CHECK(noteEngine(rig).tonnetzMoveCount() - moves == 2, "%d moves", int(noteEngine(rig).tonnetzMoveCount() - moves));
+
+    g_case = "trigger Advance: the transport plays no steps, and Play, Stop and Reset Measure keep the walk";
+    noteSequence(rig.project()).setResetMeasure(1);
+    for (int i = 0; i < 16; ++i) {
+        noteSequence(rig.project()).step(i).setGate(true);
+    }
+    moves = noteEngine(rig).tonnetzMoveCount();
+    uint32_t restarts = noteEngine(rig).tonnetzRestartCount();
+    float cv = noteEngine(rig).cvOutput(0);
+    rig.engine().clockStart();
+    rig.run(40 * StepMs);
+    rig.engine().clockStop();
+    rig.run(100);
+    rig.engine().clockContinue();
+    rig.run(10 * StepMs);
+    CHECK(noteEngine(rig).tonnetzMoveCount() == moves, "the running sequence made %d moves", int(noteEngine(rig).tonnetzMoveCount() - moves));
+    CHECK(noteEngine(rig).tonnetzRestartCount() == restarts, "%d restarts from the transport", int(noteEngine(rig).tonnetzRestartCount() - restarts));
+    CHECK(noteEngine(rig).cvOutput(0) == cv, "CV moved from %f to %f", cv, noteEngine(rig).cvOutput(0));
+    CHECK(!noteEngine(rig).gateOutput(0), "gate is high with no trigger");
+    w.clear();
+    pulse(rig, 1);
+    CHECK(w.notes.size() == 1, "a trigger while running: %d gates", int(w.notes.size()));
+
+    g_case = "trigger Advance: transport Reset and a pattern change return to the start";
+    rig.engine().clockReset();
+    rig.run(20);
+    w.clear();
+    pulse(rig, 1);
+    CHECK_NOTES(w.notes, referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("+", 1)));
+    auto &other = noteSequence(rig.project(), 0, 1);
+    other.setMode(NoteSequence::Mode::Tonnetz);
+    setDirections(other, "0000");
+    other.setTonnetzAdvance(Advance::CvIn2);
+    pulse(rig, 1);
+    rig.project().playState().selectTrackPattern(0, 1);
+    rig.run(StepMs);
+    rig.engine().clockStop();
+    rig.run(20);
+    w.clear();
+    pulse(rig, 1);
+    CHECK_NOTES(w.notes, referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("0", 1)));
+}
+
+static void testTriggerRunMode() {
+    g_case = "trigger Advance: the step pointer honours run mode";
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setDirections(s, "+-00");
+        s.setLastStep(3);
+        s.setRunMode(Types::RunMode::Backward);
+        s.setTonnetzAdvance(Advance::CvIn1);
+    }));
+    Watch w;
+    rig.onPass([&] () { w.pass(rig); });
+    for (int i = 0; i < 8; ++i) {
+        pulse(rig, 0);
+    }
+    CHECK_NOTES(w.notes, referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("00-+", 8)));
+}
+
+static void testTriggerEnvelopePulse() {
+    g_case = "trigger Advance: an Envelope track's pulse moves the walk with the transport stopped";
+    Rig rig([] (Project &p) {
+        p.setTrackMode(0, Track::TrackMode::Envelope);
+        auto &et = p.track(0).envelopeTrack();
+        et.setTriggerInput(EnvelopeTrack::TriggerInput::CvIn1);
+        et.setGateMode(EnvelopeTrack::GateMode::Pulse);
+        et.setPulseEvent(EnvelopeTrack::Event::Start);
+        auto &s = noteSequence(p, 1);
+        s.setMode(NoteSequence::Mode::Tonnetz);
+        setDirections(s, "++++");
+        s.setLastStep(3);
+        s.setTonnetzAdvance(Advance::Track1);
+    });
+    Watch w;
+    w.track = 1;
+    int envelopeRises = 0;
+    bool envelopeGate = false;
+    rig.onPass([&] () {
+        w.pass(rig);
+        bool g = rig.engine().trackEngine(0).gateOutput(0);
+        envelopeRises += g && !envelopeGate;
+        envelopeGate = g;
+    });
+    rig.run(50);
+    for (int i = 0; i < 4; ++i) {
+        pulse(rig, 0, 20, 3000);
+    }
+    CHECK(envelopeRises == 4, "%d envelope pulses for 4 triggers", envelopeRises);
+    CHECK_NOTES(w.notes, referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("+", 4)));
+    CHECK(w.notes.size() == 4, "%d gates", int(w.notes.size()));
+}
+
+static void testTriggerNoteTrackGate() {
+    g_case = "trigger Advance: another note track's gates move the walk; its own gate cannot";
+    Rig rig([] (Project &p) {
+        auto &source = noteSequence(p, 0);
+        for (int i = 0; i < 16; ++i) {
+            source.step(i).setGate(i % 2 == 0);
+        }
+        auto &s = noteSequence(p, 1);
+        s.setMode(NoteSequence::Mode::Tonnetz);
+        setAllGates(s);
+        setDirections(s, "-0");
+        s.setLastStep(1);
+        s.setTonnetzAdvance(Advance::Track1);
+        // track 3 set to its own gate: never moves
+        auto &self = noteSequence(p, 2);
+        self.setMode(NoteSequence::Mode::Tonnetz);
+        setAllGates(self);
+        self.setTonnetzAdvance(Advance::Track3);
+    });
+    Watch w;
+    w.track = 1;
+    rig.onPass([&] () { w.pass(rig); });
+    rig.engine().clockStart();
+    rig.run(16 * StepMs - 10);
+    CHECK_NOTES(w.notes, referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("-0", 8)));
+    CHECK(w.notes.size() == 8, "%d gates for 8 source gates", int(w.notes.size()));
+    CHECK(noteEngine(rig, 2).tonnetzMoveCount() == 0, "own track: %d moves", int(noteEngine(rig, 2).tonnetzMoveCount()));
+
+    g_case = "trigger Advance: muting the source track does not stop the walk it drives";
+    rig.project().playState().muteTrack(0);
+    uint32_t moves = noteEngine(rig, 1).tonnetzMoveCount();
+    rig.run(16 * StepMs);
+    CHECK(noteEngine(rig, 1).tonnetzMoveCount() - moves == 8, "%d moves from a muted source's 8 gates",
+        int(noteEngine(rig, 1).tonnetzMoveCount() - moves));
+
+    g_case = "a pasted sequence belongs to the track it is pasted on";
+    ClipBoard clipBoard(rig.project());
+    clipBoard.copyNoteSequence(noteSequence(rig.project(), 1));
+    auto &target = noteSequence(rig.project(), 0, 2);
+    clipBoard.pasteNoteSequence(target);
+    CHECK(target.trackIndex() == 0, "pasted on track 1, belongs to track %d", target.trackIndex() + 1);
+    CHECK(target.isOwnTrack(Advance::Track1), "the UI must skip track 1 for it now");
+}
+
+static void testTriggerMuteAndHandBack() {
+    g_case = "trigger Advance: a muted track keeps moving without gates";
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setDirections(s, "++++++++++++++++");
+        s.setTonnetzAdvance(Advance::CvIn1);
+    }));
+    Watch w;
+    rig.onPass([&] () { w.pass(rig); });
+    rig.project().playState().muteTrack(0);
+    rig.run(20);
+    for (int i = 0; i < 5; ++i) {
+        pulse(rig, 0);
+    }
+    CHECK(w.notes.empty() && noteEngine(rig).tonnetzMoveCount() == 5, "muted: %d gates, %d moves", int(w.notes.size()), int(noteEngine(rig).tonnetzMoveCount()));
+    rig.project().playState().unmuteTrack(0);
+    rig.run(20);
+    pulse(rig, 0);
+    CHECK_NOTES(w.notes, std::vector<int>({ referenceWalk(Grid::Chromatic, StartChord::Major, repeatDirs("+", 6))[5] }));
+
+    g_case = "trigger Advance: holding a step to edit it leaves the outputs to the triggers";
+    rig.engine().clockStop();
+    noteEngine(rig).setMonitorStep(3);
+    rig.run(10);
+    w.clear();
+    rig.setCv(0, 5.f);
+    rig.run(20);
+    float held = noteEngine(rig).cvOutput(0);
+    CHECK(noteEngine(rig).gateOutput(0) && w.notes.size() == 1, "a trigger while holding a step: gate %d, %d gates",
+        noteEngine(rig).gateOutput(0), int(w.notes.size()));
+    noteEngine(rig).setMonitorStep(-1);
+    rig.run(10);
+    CHECK(noteEngine(rig).gateOutput(0) && noteEngine(rig).cvOutput(0) == held, "letting go of the step changed the outputs");
+    rig.setCv(0, 0.f);
+    rig.run(20);
+
+    g_case = "trigger Advance: switching back to Sequence hands the gate back";
+    rig.setCv(0, 5.f);
+    rig.run(10);
+    CHECK(noteEngine(rig).gateOutput(0), "gate follows the held trigger");
+    noteSequence(rig.project()).setTonnetzAdvance(Advance::Sequence);
+    rig.run(5);
+    CHECK(!noteEngine(rig).gateOutput(0), "gate stuck high after switching to Sequence");
+    // and switching to the trigger while it is high is no trigger
+    uint32_t moves = noteEngine(rig).tonnetzMoveCount();
+    noteSequence(rig.project()).setTonnetzAdvance(Advance::CvIn1);
+    rig.run(10);
+    CHECK(noteEngine(rig).tonnetzMoveCount() == moves, "switching to a high trigger moved");
+    rig.setCv(0, 0.f);
+    rig.run(10);
 }
 
 static void testNormalModeIgnoresTonnetzFields() {
@@ -977,6 +1394,15 @@ int main(int argc, char *argv[]) {
     testNotesSurviveModeSwitch();
     testSaveLoad();
     testNormalModeIgnoresTonnetzFields();
+    testRandomDistance();
+    testCvLevel();
+    testCvSlope();
+    testCvOutSource();
+    testTriggerCvIn();
+    testTriggerRunMode();
+    testTriggerEnvelopePulse();
+    testTriggerNoteTrackGate();
+    testTriggerMuteAndHandBack();
 
     std::printf("%s: %d failure(s)\n", g_failures ? "FAILED" : "passed", g_failures);
     return g_failures ? 1 : 0;

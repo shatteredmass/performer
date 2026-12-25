@@ -595,8 +595,20 @@ public:
     TonnetzAdvance tonnetzAdvance() const { return ModelUtils::clampedEnum(TonnetzAdvance(int(_tonnetzExtra.advance))); }
     void setTonnetzAdvance(TonnetzAdvance advance) { _tonnetzExtra.advance = int(ModelUtils::clampedEnum(advance)); }
 
+    // a track cannot advance itself: its own gate is skipped
     void editTonnetzAdvance(int value, bool shift) {
-        setTonnetzAdvance(ModelUtils::adjustedEnum(tonnetzAdvance(), value));
+        auto advance = ModelUtils::adjustedEnum(tonnetzAdvance(), value);
+        if (isOwnTrack(advance)) {
+            advance = ModelUtils::adjustedEnum(advance, value > 0 ? 1 : -1);
+            if (isOwnTrack(advance)) {
+                advance = tonnetzAdvance();
+            }
+        }
+        setTonnetzAdvance(advance);
+    }
+
+    bool isOwnTrack(TonnetzAdvance advance) const {
+        return advance >= TonnetzAdvance::Track1 && int(advance) - int(TonnetzAdvance::Track1) == _trackIndex;
     }
 
     void printTonnetzAdvance(StringBuilder &str) const {
@@ -694,4 +706,5 @@ private:
     } _tonnetz;
 
     friend class NoteTrack;
+    friend class ClipBoard;
 };
