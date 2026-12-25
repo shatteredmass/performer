@@ -53,7 +53,20 @@ private:
     bool allSelectedStepsActive() const;
     void setSelectedStepsGate(bool gate);
 
-    NoteSequence::Layer layer() const { return _project.selectedNoteSequenceLayer(); };
+    // In Tonnetz mode the Direction layer takes the place of the note layers;
+    // in Normal mode the Direction layer shows as the Note layer.
+    NoteSequence::Layer layer() const {
+        auto layer = _project.selectedNoteSequenceLayer();
+        bool tonnetz = _project.selectedNoteSequence().isTonnetz();
+        bool noteLayer = layer == Layer::Note || layer == Layer::NoteVariationRange || layer == Layer::NoteVariationProbability;
+        if (tonnetz && noteLayer) {
+            return Layer::TonnetzDirection;
+        }
+        if (!tonnetz && layer == Layer::TonnetzDirection) {
+            return Layer::Note;
+        }
+        return layer;
+    };
     void setLayer(NoteSequence::Layer layer) { _project.setSelectedNoteSequenceLayer(layer); }
 
     int _section = 0;

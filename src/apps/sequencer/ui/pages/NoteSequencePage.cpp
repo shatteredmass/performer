@@ -43,6 +43,11 @@ void NoteSequencePage::draw(Canvas &canvas) {
     WindowPainter::drawActiveFunction(canvas, Track::trackModeName(_project.selectedTrack().trackMode()));
     WindowPainter::drawFooter(canvas);
 
+    // Tonnetz rows come and go with the mode
+    if (selectedRow() >= _listModel.rows()) {
+        setSelectedRow(_listModel.rows() - 1);
+    }
+
     ListPage::draw(canvas);
 }
 

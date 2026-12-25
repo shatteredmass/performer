@@ -19,6 +19,7 @@ struct TrackLinkData {
     uint32_t divisor;
     uint32_t relativeTick;
     SequenceState *sequenceState;
+    bool reset; // the leader went back to its start on this tick (reset measure)
 };
 
 #if CONFIG_ENABLE_SANITIZE

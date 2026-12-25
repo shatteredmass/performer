@@ -45,10 +45,25 @@ public:
 
     void setMonitorStep(int index);
 
+    // Tonnetz walk of the active sequence. Only meaningful while the active
+    // sequence is in Tonnetz mode.
+    const Tonnetz &tonnetz() const { return _tonnetz; }
+    // Counts every move asked for, refused ones included.
+    uint32_t tonnetzMoveCount() const { return _tonnetzMoveCount; }
+    // Counts every return to the start chord.
+    uint32_t tonnetzRestartCount() const { return _tonnetzRestartCount; }
+
 private:
     void triggerStep(uint32_t tick, uint32_t divisor);
     void recordStep(uint32_t tick, uint32_t divisor);
     int noteFromMidiNote(uint8_t midiNote) const;
+
+    // Tonnetz
+    void tonnetzRestart();
+    void tonnetzSync();
+    Tonnetz::Offset tonnetzOffset() const;
+    float tonnetzVolts(int role) const;
+    void tonnetzMove(Tonnetz::Direction direction);
 
     bool fill() const {
         return (_noteTrack.fillMuted() || !TrackEngine::mute()) ? TrackEngine::fill() : false;
@@ -58,7 +73,7 @@ private:
 
     TrackLinkData _linkData;
 
-    NoteSequence *_sequence;
+    NoteSequence *_sequence = nullptr;
     const NoteSequence *_fillSequence;
 
     uint32_t _freeRelativeTick;
@@ -77,6 +92,12 @@ private:
     float _cvOutput;
     float _cvOutputTarget;
     bool _slideActive;
+
+    Tonnetz _tonnetz;
+    uint32_t _tonnetzMoveCount = 0;
+    uint32_t _tonnetzRestartCount = 0;
+    Tonnetz::StartChord _tonnetzStartChord = Tonnetz::StartChord::Major;
+    bool _tonnetzActive = false;
 
     struct Gate {
         uint32_t tick;
