@@ -1270,6 +1270,99 @@ static void testTriggerMuteAndHandBack() {
     rig.run(10);
 }
 
+
+//----------------------------------------
+// Stage 5: extra CV jacks
+//----------------------------------------
+
+// Pitch classes on the given CV jacks at each of the track's gate rises.
+static std::vector<std::string> jackNotes(Rig &rig, int track, const std::vector<int> &channels, int gates) {
+    static const char *names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    std::vector<std::string> rows;
+    bool last = false;
+    rig.onPass([&] () {
+        bool gate = noteEngine(rig, track).gateOutput(0);
+        if (gate && !last) {
+            std::string row;
+            for (int ch : channels) {
+                int semitones = semitonesFromVolts(rig.engine().cvOutput().channel(ch));
+                row += std::string(row.empty() ? "" : " ") + names[Tonnetz::floorMod(semitones, 12)];
+            }
+            rows.push_back(row);
+        }
+        last = gate;
+    });
+    rig.engine().clockStart();
+    rig.run(gates * StepMs - 10);
+    rig.onPass(nullptr);
+    return rows;
+}
+
+static void testExtraJacksTable() {
+    g_case = "extra jacks: track 3 with CV 1, 2 and 3 matches the spec's table";
+    Rig rig([] (Project &p) {
+        auto &s = noteSequence(p, 2);
+        s.setMode(NoteSequence::Mode::Tonnetz);
+        setAllGates(s);
+        setDirections(s, "++++++++++++++++");
+        for (int ch = 0; ch < 3; ++ch) {
+            p.setCvOutputTrack(ch, 2);
+        }
+    });
+    // columns: CV 3 (own), CV 1 (Extra 1), CV 2 (Extra 2)
+    auto rows = jackNotes(rig, 2, { 2, 0, 1 }, 6);
+    std::vector<std::string> expected = { "D# C G", "G# C D#", "F C G#", "A C F", "E C A", "G C E" };
+    CHECK(rows.size() >= expected.size(), "%d gates", int(rows.size()));
+    for (size_t i = 0; i < expected.size() && i < rows.size(); ++i) {
+        CHECK(rows[i] == expected[i], "gate %d: %s, expected %s", int(i + 1), rows[i].c_str(), expected[i].c_str());
+    }
+}
+
+static void testExtraJacksOrder() {
+    g_case = "extra jacks: one extra plays Extra 1, a fourth jack repeats the moved note";
+    Rig rig([] (Project &p) {
+        auto &s = noteSequence(p, 0);
+        s.setMode(NoteSequence::Mode::Tonnetz);
+        setAllGates(s);
+        setDirections(s, "++++++++++++++++");
+        for (int ch = 0; ch < 4; ++ch) {
+            p.setCvOutputTrack(ch, 0);
+        }
+    });
+    auto rows = jackNotes(rig, 0, { 0, 1, 2, 3 }, 2);
+    CHECK(rows.size() >= 2 && rows[0] == "D# C G D#" && rows[1] == "G# C D# G#", "%s / %s",
+        rows.size() > 0 ? rows[0].c_str() : "-", rows.size() > 1 ? rows[1].c_str() : "-");
+
+    g_case = "extra jacks: without its own-numbered jack, the track's lowest jack plays the moved note";
+    Rig rig2([] (Project &p) {
+        auto &s = noteSequence(p, 2);
+        s.setMode(NoteSequence::Mode::Tonnetz);
+        setAllGates(s);
+        setDirections(s, "++++++++++++++++");
+        p.setCvOutputTrack(2, 0);
+        p.setCvOutputTrack(4, 2);
+        p.setCvOutputTrack(5, 2);
+    });
+    auto rows2 = jackNotes(rig2, 2, { 4, 5 }, 2);
+    CHECK(rows2.size() >= 2 && rows2[0] == "D# C" && rows2[1] == "G# C", "%s / %s",
+        rows2.size() > 0 ? rows2[0].c_str() : "-", rows2.size() > 1 ? rows2[1].c_str() : "-");
+
+    g_case = "extra jacks: in Normal mode every jack plays the note";
+    Rig rig3([] (Project &p) {
+        auto &s = noteSequence(p, 0);
+        setAllGates(s);
+        for (int i = 0; i < 16; ++i) {
+            s.step(i).setNote(i + 1);
+        }
+        p.setCvOutputTrack(1, 0);
+    });
+    bool same = true;
+    rig3.onPass([&] () { same &= rig3.engine().cvOutput().channel(0) == rig3.engine().cvOutput().channel(1); });
+    rig3.engine().clockStart();
+    rig3.run(8 * StepMs);
+    CHECK(same, "Normal mode jacks differ");
+}
+
 static void testNormalModeIgnoresTonnetzFields() {
     g_case = "Normal mode plays the same whatever the Tonnetz settings and directions hold";
     for (uint32_t seed = 1; seed <= 12; ++seed) {
@@ -1403,6 +1496,8 @@ int main(int argc, char *argv[]) {
     testTriggerEnvelopePulse();
     testTriggerNoteTrackGate();
     testTriggerMuteAndHandBack();
+    testExtraJacksTable();
+    testExtraJacksOrder();
 
     std::printf("%s: %d failure(s)\n", g_failures ? "FAILED" : "passed", g_failures);
     return g_failures ? 1 : 0;

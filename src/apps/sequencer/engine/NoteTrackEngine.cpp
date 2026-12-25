@@ -100,6 +100,7 @@ void NoteTrackEngine::reset() {
         _cvOutput = 0.f;
         _cvOutputTarget = 0.f;
         _slideActive = false;
+        _tonnetzExtraOut[0] = _tonnetzExtraOut[1] = 0;
 
         // return to the start on play, reset and reset measure
         tonnetzRestart();
@@ -192,6 +193,8 @@ TrackEngine::TickResult NoteTrackEngine::tick(uint32_t tick) {
                 result |= TickResult::CvUpdate;
                 _cvOutputTarget = _cvQueue.front().cv;
                 _slideActive = _cvQueue.front().slide;
+                _tonnetzExtraOut[0] = _cvQueue.front().extra[0];
+                _tonnetzExtraOut[1] = _cvQueue.front().extra[1];
                 midiOutputEngine.sendCv(_track.trackIndex(), _cvOutputTarget);
                 midiOutputEngine.sendSlide(_track.trackIndex(), _slideActive);
             }
@@ -354,7 +357,8 @@ void NoteTrackEngine::triggerStep(uint32_t tick, uint32_t divisor) {
             tonnetzPlannedCount = tonnetzPlan(tonnetzDirection, tonnetzPlanned);
         }
         tonnetzApply(tonnetzPlanned, tonnetzPlannedCount);
-        _cvQueue.push({ hitTick, tonnetzVolts(_tonnetz.movedRole()), step.slide() });
+        tonnetzAssignExtras();
+        _cvQueue.push({ hitTick, tonnetzVolts(_tonnetz.movedRole()), step.slide(), { _tonnetzExtraNext[0], _tonnetzExtraNext[1] } });
     };
 
     uint32_t gateOffset = (divisor * step.gateOffset()) / (NoteSequence::GateOffset::Max + 1);
@@ -493,6 +497,7 @@ void NoteTrackEngine::tonnetzRestart() {
     _tonnetzStepState.reset();
     _tonnetzPrevCv = 0.f;
     _tonnetzPrevSlope = Tonnetz::Direction::Plus;
+    _tonnetzExtraNext[0] = _tonnetzExtraNext[1] = NoExtra;
     ++_tonnetzRestartCount;
 }
 
@@ -647,10 +652,13 @@ void NoteTrackEngine::tonnetzUpdateTrigger() {
         }
         Tonnetz::Direction plan[NoteSequence::TonnetzDistanceMax];
         tonnetzApply(plan, tonnetzPlan(stepDirection, plan));
+        tonnetzAssignExtras();
 
         if (!_monitorOverrideActive && (!mute() || _noteTrack.cvUpdateMode() == NoteTrack::CvUpdateMode::Always)) {
             _cvOutputTarget = tonnetzVolts(_tonnetz.movedRole());
             _slideActive = slide;
+            _tonnetzExtraOut[0] = _tonnetzExtraNext[0];
+            _tonnetzExtraOut[1] = _tonnetzExtraNext[1];
             midiOutputEngine.sendCv(_track.trackIndex(), _cvOutputTarget);
             midiOutputEngine.sendSlide(_track.trackIndex(), _slideActive);
         }
@@ -669,4 +677,61 @@ void NoteTrackEngine::resetTransport() {
     if (tonnetzTriggered()) {
         tonnetzRestart();
     }
+}
+
+// The two notes besides the moved one, for extra CV jacks. A jack keeps its note while it is
+// still one of the two, otherwise it takes the one that is missing; if both change (or after a
+// restart), Extra 1 takes the lower.
+void NoteTrackEngine::tonnetzAssignExtras() {
+    auto offset = tonnetzOffset();
+    int others[2];
+    int count = 0;
+    for (int role = 0; role < 3; ++role) {
+        if (role != _tonnetz.movedRole()) {
+            others[count++] = _tonnetz.outputSemitones(role, offset);
+        }
+    }
+    auto &extra = _tonnetzExtraNext;
+    bool keep0 = extra[0] == others[0] || extra[0] == others[1];
+    bool keep1 = extra[1] == others[0] || extra[1] == others[1];
+    if (keep0 && keep1 && extra[0] != extra[1]) {
+        return;
+    }
+    if (keep0) {
+        extra[1] = extra[0] == others[0] ? others[1] : others[0];
+    } else if (keep1) {
+        extra[0] = extra[1] == others[0] ? others[1] : others[0];
+    } else {
+        extra[0] = std::min(others[0], others[1]);
+        extra[1] = std::max(others[0], others[1]);
+    }
+}
+
+// Index of the track's own-numbered jack among its CV jacks (numbered from the lowest up),
+// or 0 (its lowest) if it does not have that jack.
+int NoteTrackEngine::tonnetzOwnJack() const {
+    int trackIndex = _track.trackIndex();
+    const auto &tracks = _model.project().cvOutputTracks();
+    if (tracks[trackIndex] != trackIndex) {
+        return 0;
+    }
+    int index = 0;
+    for (int channel = 0; channel < trackIndex; ++channel) {
+        index += tracks[channel] == trackIndex ? 1 : 0;
+    }
+    return index;
+}
+
+// In Tonnetz mode the own jack plays the moved note, the next two jacks the other two notes,
+// and any further jacks repeat the moved note.
+float NoteTrackEngine::cvOutput(int index) const {
+    if (!_sequence->isTonnetz()) {
+        return _cvOutput;
+    }
+    int own = tonnetzOwnJack();
+    if (index == own) {
+        return _cvOutput;
+    }
+    int extra = index < own ? index : index - 1;
+    return extra < 2 ? _tonnetzExtraOut[extra] * (1.f / 12.f) : _cvOutput;
 }

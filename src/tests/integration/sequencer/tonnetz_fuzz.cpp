@@ -38,6 +38,7 @@ struct Shadow {
     bool wasTonnetz = false;
     float prevCv = 0.f;             // CV Read = Slope
     Dir prevSlope = Dir::Plus;
+    bool slopeKnown = true;         // false after a Slope reading of a CV Out, which the fuzz cannot see
     bool inexactSince = false;      // the walk followed Random or CV Out at lastInexactTick
     uint32_t lastInexactTick = 0;
 };
@@ -189,7 +190,7 @@ private:
         auto &seq = track.sequence(p.playState().trackState(t).pattern());
         ++g_stats.events;
 
-        int kind = int(pick(0, 21));
+        int kind = int(pick(0, 22));
         _log.push_back({ rig.now(), "kind " + std::to_string(kind) + " track " + std::to_string(t) });
         if (_log.size() > 12) {
             _log.pop_front();
@@ -298,6 +299,14 @@ private:
         case 19:
             p.setRootNote(int(pick(0, 11)));
             break;
+        case 22: {
+            // give a higher CV jack to this track (its own jack stays first), or hand it back
+            int channel = int(pick(0, CONFIG_CHANNEL_COUNT - 1));
+            if (channel > t) {
+                p.setCvOutputTrack(channel, chance(60) ? t : channel);
+            }
+            break;
+        }
         case 20:
         case 21:
             // direction source, distance, CV read, zero zone, advance: none of these restart
@@ -381,6 +390,7 @@ private:
                 sh.walk.reset(seq.tonnetzGrid(), seq.tonnetzStartChord());
                 sh.prevCv = 0.f;
                 sh.prevSlope = Dir::Plus;
+                sh.slopeKnown = true;
                 sh.restarts = restarts;
             }
             _allowRestart[t] = false;
@@ -410,7 +420,24 @@ private:
                         float zone = seq.tonnetzZeroZoneVolts();
                         dir = v > zone ? Dir::Plus : v < -zone ? Dir::Minus : Dir::Back;
                     } else {
-                        dir = v > sh.prevCv ? Dir::Plus : v < sh.prevCv ? Dir::Minus : sh.prevSlope;
+                        if (sh.slopeKnown) {
+                            dir = v > sh.prevCv ? Dir::Plus : v < sh.prevCv ? Dir::Minus : sh.prevSlope;
+                        } else {
+                            // the previous reading was a CV Out: find the direction the engine took
+                            bool found = false;
+                            for (Dir d : { Dir::Plus, Dir::Minus, Dir::Back }) {
+                                Tonnetz copy = sh.walk;
+                                for (int m = 0; m < n; ++m) {
+                                    copy.move(d, offset);
+                                }
+                                if (!found && sameWalk(copy, e.tonnetz())) {
+                                    dir = d;
+                                    found = true;
+                                }
+                            }
+                            CHECK(found, "seed %u track %d t=%u: no direction gives the engine's walk", _seed, t, rig.now());
+                            sh.slopeKnown = true;
+                        }
                         sh.prevCv = v;
                         sh.prevSlope = dir;
                     }
@@ -418,6 +445,9 @@ private:
                     // Random, or a CV Out read mid-pass: take the engine's walk, which is checked for
                     // range here and for shape by the unit tests; notes heard are not checked for a while
                     sh.walk = e.tonnetz();
+                    if (source >= Source::CvOut1 && seq.tonnetzCvRead() == NoteSequence::TonnetzCvRead::Slope) {
+                        sh.slopeKnown = false;
+                    }
                     sh.lastInexactTick = rig.engine().tick();
                     sh.inexactSince = true;
                     n = 0;
@@ -456,10 +486,25 @@ private:
                 }
             }
 
+            // the extra jacks (1 and 2: the fuzz keeps each track's own jack first) stay inside +-5 V;
+            // the moved note's jack may still hold a Normal mode note, which may be anything
+            if (seq.isTonnetz()) {
+                for (int index = 1; index <= 2; ++index) {
+                    float v = e.cvOutput(index);
+                    CHECK(v >= -5.f - 1e-6f && v <= 5.f + 1e-6f, "seed %u track %d: jack %d at %f V", _seed, t, index, v);
+                }
+            }
+
             if (seq.isTonnetz() && !sameWalk(sh.walk, e.tonnetz())) {
                 CHECK(false, "seed %u track %d t=%u: engine walk differs from the shadow walk", _seed, t, rig.now());
                 describe("engine", e.tonnetz());
                 describe("shadow", sh.walk);
+                std::printf("      source %d advance %d cvRead %d step %d moves this pass %d link %d running %d run mode %d\n",
+                    int(seq.tonnetzDirectionSource()), int(seq.tonnetzAdvance()), int(seq.tonnetzCvRead()), e.currentStep(),
+                    movesThisPass, rig.project().track(t).linkTrack(), rig.engine().clockRunning(), int(seq.runMode()));
+                for (const auto &ev : _log) {
+                    std::printf("      event t=%u %s\n", ev.first, ev.second.c_str());
+                }
                 sh.walk = e.tonnetz();
             }
 

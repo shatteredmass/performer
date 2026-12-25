@@ -33,7 +33,7 @@ public:
     virtual bool activity() const override { return _activity; }
     virtual bool gateOutput(int index) const override { return _gateOutput; }
     virtual bool unmutedGate() const override { return _activity; }
-    virtual float cvOutput(int index) const override { return _cvOutput; }
+    virtual float cvOutput(int index) const override;
     virtual float sequenceProgress() const override {
         return _currentStep < 0 ? 0.f : float(_currentStep - _sequence->firstStep()) / (_sequence->lastStep() - _sequence->firstStep());
     }
@@ -77,6 +77,8 @@ private:
     bool tonnetzTriggered() const;
     bool tonnetzAdvanceLevel() const;
     void tonnetzUpdateTrigger();
+    void tonnetzAssignExtras();
+    int tonnetzOwnJack() const;
 
     bool fill() const {
         return (_noteTrack.fillMuted() || !TrackEngine::mute()) ? TrackEngine::fill() : false;
@@ -121,6 +123,11 @@ private:
     // CV Read = Slope: the reading and direction at the previous gate
     float _tonnetzPrevCv = 0.f;
     Tonnetz::Direction _tonnetzPrevSlope = Tonnetz::Direction::Plus;
+    // the other two notes for extra CV jacks, in semitones from 0 V: as assigned to the
+    // latest queued note, and as being output
+    int8_t _tonnetzExtraNext[2] = { NoExtra, NoExtra };
+    int8_t _tonnetzExtraOut[2] = { 0, 0 };
+    static constexpr int8_t NoExtra = -128;
 
     struct Gate {
         uint32_t tick;
@@ -139,6 +146,7 @@ private:
         uint32_t tick;
         float cv;
         bool slide;
+        int8_t extra[2];    // Tonnetz: the other two notes, in semitones (in the padding)
     };
 
     struct CvCompare {
