@@ -94,6 +94,13 @@ enum ProjectVersion {
     // added Routing::Target::TimeScale and Routing::Target::EventBias
     Version32 = 32,
 
+    // added NoteSequence::mode and Tonnetz settings
+    // added NoteSequence::Step::tonnetzDirection (in previously unused bits)
+    Version33 = 33,
+
+    // added NoteSequence Tonnetz home octave, range down and range up
+    Version34 = 34,
+
     // automatically derive latest version
     Last,
     Latest = Last - 1,

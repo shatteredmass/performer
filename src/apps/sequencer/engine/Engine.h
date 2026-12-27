@@ -183,7 +183,7 @@ private:
     void reset();
     void replayEnvelopeTracks(uint32_t nowMs);
     void drainEnvelopeTriggers(uint32_t timeMs);
-    void resetEnvelopeTransport();
+    void resetTransport();
     void updatePlayState(bool ticked);
     void updateOverrides();
 

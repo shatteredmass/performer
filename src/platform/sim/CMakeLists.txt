@@ -17,7 +17,10 @@ add_subdirectory(libs/rtmidi)
 # platform
 
 set(platform_dependencies "" PARENT_SCOPE)
-set(platform_compiler_flags "-fPIC -Wno-unknown-pragmas -Wno-unknown-attributes ${SDL_FLAGS}" PARENT_SCOPE)
+# The model packs fields with unions of BitField members and a raw word. Newer GCC (16 at -O2)
+# loses BitField stores under strict aliasing: NoteSequence::Step::clear() then left gate
+# probability at 0. The ARM toolchain compiles it correctly; the simulator opts out.
+set(platform_compiler_flags "-fPIC -fno-strict-aliasing -Wno-unknown-pragmas -Wno-unknown-attributes ${SDL_FLAGS}" PARENT_SCOPE)
 set(platform_linker_flags "" PARENT_SCOPE)
 
 set(platform_sources

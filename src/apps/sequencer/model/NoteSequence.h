@@ -7,6 +7,7 @@
 #include "Types.h"
 #include "Scale.h"
 #include "Routing.h"
+#include "Tonnetz.h"
 
 #include "core/math/Math.h"
 #include "core/utils/StringBuilder.h"
@@ -36,6 +37,75 @@ public:
 
     static_assert(int(Types::Condition::Last) <= Condition::Max + 1, "Condition enum does not fit");
 
+    // Tonnetz mode
+
+    enum class Mode : uint8_t {
+        Normal,
+        Tonnetz,
+        Last
+    };
+
+    static const char *modeName(Mode mode) {
+        switch (mode) {
+        case Mode::Normal:  return "Normal";
+        case Mode::Tonnetz: return "Tonnetz";
+        case Mode::Last:    break;
+        }
+        return nullptr;
+    }
+
+    // What decides the direction of each move.
+    enum class TonnetzDirectionSource : uint8_t {
+        Steps,
+        Random,
+        CvIn1, CvIn2, CvIn3, CvIn4,
+        CvOut1, CvOut2, CvOut3, CvOut4, CvOut5, CvOut6, CvOut7, CvOut8,
+        Last
+    };
+
+    // How a CV direction source is read.
+    enum class TonnetzCvRead : uint8_t {
+        Level,
+        Slope,
+        Last
+    };
+
+    static const char *tonnetzCvReadName(TonnetzCvRead cvRead) {
+        switch (cvRead) {
+        case TonnetzCvRead::Level:  return "Level";
+        case TonnetzCvRead::Slope:  return "Slope";
+        case TonnetzCvRead::Last:   break;
+        }
+        return nullptr;
+    }
+
+    // What makes a move: the sequence's gates, or a trigger. Trigger advance
+    // ignores the transport.
+    enum class TonnetzAdvance : uint8_t {
+        Sequence,
+        CvIn1, CvIn2, CvIn3, CvIn4,
+        Track1, Track2, Track3, Track4, Track5, Track6, Track7, Track8,
+        Last
+    };
+
+    typedef UnsignedValue<2> TonnetzDirection;
+    typedef UnsignedValue<5> TonnetzZeroZone;   // tenths of a volt, 0.0 to 3.1 V
+    static constexpr int TonnetzDistanceMax = 8;
+    // home octave numbers as on the Tonnetz page: 0 V is C4, so -1 to 8 is -5 V to +5 V
+    static constexpr int TonnetzHomeOctaveMin = -1;
+    static constexpr int TonnetzHomeOctaveMax = 8;
+    static constexpr int TonnetzHomeOctaveDefault = 4;
+    static constexpr int TonnetzRangeMax = 9;       // octaves down or up from home
+    static constexpr int TonnetzRangeDefault = 1;
+
+    static_assert(int(Mode::Last) <= 2, "Mode does not fit");
+    static_assert(int(Tonnetz::Grid::Last) <= 8, "Tonnetz::Grid does not fit");
+    static_assert(int(Tonnetz::StartChord::Last) <= 2, "Tonnetz::StartChord does not fit");
+    static_assert(int(TonnetzDirectionSource::Last) <= 16, "TonnetzDirectionSource does not fit");
+    static_assert(int(TonnetzCvRead::Last) <= 2, "TonnetzCvRead does not fit");
+    static_assert(int(TonnetzAdvance::Last) <= 16, "TonnetzAdvance does not fit");
+    static_assert(int(Tonnetz::Direction::Last) <= TonnetzDirection::Max + 1, "Tonnetz::Direction does not fit");
+
     enum class Layer {
         Gate,
         GateProbability,
@@ -50,6 +120,7 @@ public:
         NoteVariationRange,
         NoteVariationProbability,
         Condition,
+        TonnetzDirection,
         Last
     };
 
@@ -68,6 +139,7 @@ public:
         case Layer::NoteVariationRange:         return "NOTE RANGE";
         case Layer::NoteVariationProbability:   return "NOTE PROB";
         case Layer::Condition:                  return "CONDITION";
+        case Layer::TonnetzDirection:           return "DIRECTION";
         case Layer::Last:                       break;
         }
         return nullptr;
@@ -176,6 +248,28 @@ public:
             _data1.condition = int(ModelUtils::clampedEnum(condition));
         }
 
+        // tonnetzDirection: stored as 0 back, 1 +, 2 -. An untouched step is back.
+
+        Tonnetz::Direction tonnetzDirection() const {
+            int raw = _data1.tonnetzDirection;
+            return raw < int(Tonnetz::Direction::Last) ? Tonnetz::Direction(raw) : Tonnetz::Direction::Back;
+        }
+        void setTonnetzDirection(Tonnetz::Direction direction) {
+            _data1.tonnetzDirection = int(ModelUtils::clampedEnum(direction));
+        }
+
+        // As a layer value: -1, 0 or +1.
+        int tonnetzDirectionValue() const {
+            switch (tonnetzDirection()) {
+            case Tonnetz::Direction::Plus:  return 1;
+            case Tonnetz::Direction::Minus: return -1;
+            default:                        return 0;
+            }
+        }
+        void setTonnetzDirectionValue(int value) {
+            setTonnetzDirection(value > 0 ? Tonnetz::Direction::Plus : value < 0 ? Tonnetz::Direction::Minus : Tonnetz::Direction::Back);
+        }
+
         int layerValue(Layer layer) const;
         void setLayerValue(Layer layer, int value);
 
@@ -217,7 +311,8 @@ public:
             BitField<uint32_t, 2, RetriggerProbability::Bits> retriggerProbability;
             BitField<uint32_t, 5, GateOffset::Bits> gateOffset;
             BitField<uint32_t, 9, Condition::Bits> condition;
-            // 16 bits left
+            BitField<uint32_t, 16, TonnetzDirection::Bits> tonnetzDirection;
+            // 14 bits left
         } _data1;
     };
 
@@ -399,6 +494,183 @@ public:
         str("%d", lastStep() + 1);
     }
 
+    // mode
+
+    Mode mode() const { return bool(_tonnetz.mode) ? Mode::Tonnetz : Mode::Normal; }
+    void setMode(Mode mode) { _tonnetz.mode = int(ModelUtils::clampedEnum(mode)); }
+    bool isTonnetz() const { return mode() == Mode::Tonnetz; }
+
+    void editMode(int value, bool shift) {
+        setMode(ModelUtils::adjustedEnum(mode(), value));
+    }
+
+    void printMode(StringBuilder &str) const {
+        str(modeName(mode()));
+    }
+
+    // tonnetzGrid
+
+    Tonnetz::Grid tonnetzGrid() const { return ModelUtils::clampedEnum(Tonnetz::Grid(int(_tonnetz.grid))); }
+    void setTonnetzGrid(Tonnetz::Grid grid) { _tonnetz.grid = int(ModelUtils::clampedEnum(grid)); }
+
+    void editTonnetzGrid(int value, bool shift) {
+        setTonnetzGrid(ModelUtils::adjustedEnum(tonnetzGrid(), value));
+    }
+
+    void printTonnetzGrid(StringBuilder &str) const {
+        str(Tonnetz::gridName(tonnetzGrid()));
+    }
+
+    // tonnetzStartChord
+
+    Tonnetz::StartChord tonnetzStartChord() const { return bool(_tonnetz.startChord) ? Tonnetz::StartChord::Minor : Tonnetz::StartChord::Major; }
+    void setTonnetzStartChord(Tonnetz::StartChord startChord) { _tonnetz.startChord = int(ModelUtils::clampedEnum(startChord)); }
+
+    void editTonnetzStartChord(int value, bool shift) {
+        setTonnetzStartChord(ModelUtils::adjustedEnum(tonnetzStartChord(), value));
+    }
+
+    void printTonnetzStartChord(StringBuilder &str) const {
+        str(Tonnetz::startChordName(tonnetzStartChord()));
+    }
+
+    // tonnetzDirectionSource
+
+    TonnetzDirectionSource tonnetzDirectionSource() const { return ModelUtils::clampedEnum(TonnetzDirectionSource(int(_tonnetz.directionSource))); }
+    void setTonnetzDirectionSource(TonnetzDirectionSource source) { _tonnetz.directionSource = int(ModelUtils::clampedEnum(source)); }
+
+    void editTonnetzDirectionSource(int value, bool shift) {
+        setTonnetzDirectionSource(ModelUtils::adjustedEnum(tonnetzDirectionSource(), value));
+    }
+
+    void printTonnetzDirectionSource(StringBuilder &str) const {
+        auto source = tonnetzDirectionSource();
+        if (source == TonnetzDirectionSource::Steps) {
+            str("Steps");
+        } else if (source == TonnetzDirectionSource::Random) {
+            str("Random");
+        } else if (source <= TonnetzDirectionSource::CvIn4) {
+            str("CV In %d", int(source) - int(TonnetzDirectionSource::CvIn1) + 1);
+        } else {
+            str("CV Out %d", int(source) - int(TonnetzDirectionSource::CvOut1) + 1);
+        }
+    }
+
+    // tonnetzDistance (1 to 8, used by Random)
+
+    int tonnetzDistance() const { return _tonnetzExtra.distance + 1; }
+    void setTonnetzDistance(int distance) { _tonnetzExtra.distance = clamp(distance, 1, TonnetzDistanceMax) - 1; }
+
+    void editTonnetzDistance(int value, bool shift) {
+        setTonnetzDistance(tonnetzDistance() + value);
+    }
+
+    void printTonnetzDistance(StringBuilder &str) const {
+        str("%d", tonnetzDistance());
+    }
+
+    // tonnetzCvRead
+
+    TonnetzCvRead tonnetzCvRead() const { return bool(_tonnetz.cvRead) ? TonnetzCvRead::Slope : TonnetzCvRead::Level; }
+    void setTonnetzCvRead(TonnetzCvRead cvRead) { _tonnetz.cvRead = int(ModelUtils::clampedEnum(cvRead)); }
+
+    void editTonnetzCvRead(int value, bool shift) {
+        setTonnetzCvRead(ModelUtils::adjustedEnum(tonnetzCvRead(), value));
+    }
+
+    void printTonnetzCvRead(StringBuilder &str) const {
+        str(tonnetzCvReadName(tonnetzCvRead()));
+    }
+
+    // tonnetzZeroZone (tenths of a volt, used by Level)
+
+    int tonnetzZeroZone() const { return _tonnetz.zeroZone; }
+    void setTonnetzZeroZone(int zeroZone) { _tonnetz.zeroZone = TonnetzZeroZone::clamp(zeroZone); }
+    float tonnetzZeroZoneVolts() const { return tonnetzZeroZone() * 0.1f; }
+
+    void editTonnetzZeroZone(int value, bool shift) {
+        setTonnetzZeroZone(tonnetzZeroZone() + value * (shift ? 10 : 1));
+    }
+
+    void printTonnetzZeroZone(StringBuilder &str) const {
+        str("%.1f V", tonnetzZeroZoneVolts());
+    }
+
+    // tonnetzHomeOctave: the octave of the root note the walk starts on. Octave 4 puts the root
+    // at 0 V, before the track's octave and transpose.
+
+    int tonnetzHomeOctave() const { return _tonnetzHome + TonnetzHomeOctaveMin; }
+    void setTonnetzHomeOctave(int octave) {
+        _tonnetzHome = clamp(octave, TonnetzHomeOctaveMin, TonnetzHomeOctaveMax) - TonnetzHomeOctaveMin;
+    }
+
+    void editTonnetzHomeOctave(int value, bool shift) {
+        setTonnetzHomeOctave(tonnetzHomeOctave() + value);
+    }
+
+    // shows the home note, e.g. C3
+    void printTonnetzHome(StringBuilder &str, int projectRootNote) const {
+        Types::printNote(str, selectedRootNote(projectRootNote));
+        str("%d", tonnetzHomeOctave());
+    }
+
+    // tonnetzRangeDown, tonnetzRangeUp: whole octaves the walk may use below and above the home
+    // octave. 0 and 0 keep it from the home note up to the note an octave above.
+
+    int tonnetzRangeDown() const { return _tonnetzRange.down; }
+    void setTonnetzRangeDown(int octaves) { _tonnetzRange.down = clamp(octaves, 0, TonnetzRangeMax); }
+
+    int tonnetzRangeUp() const { return _tonnetzRange.up; }
+    void setTonnetzRangeUp(int octaves) { _tonnetzRange.up = clamp(octaves, 0, TonnetzRangeMax); }
+
+    void editTonnetzRangeDown(int value, bool shift) {
+        setTonnetzRangeDown(tonnetzRangeDown() + value);
+    }
+
+    void editTonnetzRangeUp(int value, bool shift) {
+        setTonnetzRangeUp(tonnetzRangeUp() + value);
+    }
+
+    void printTonnetzRangeDown(StringBuilder &str) const {
+        str("%d oct", tonnetzRangeDown());
+    }
+
+    void printTonnetzRangeUp(StringBuilder &str) const {
+        str("%d oct", tonnetzRangeUp());
+    }
+
+    // tonnetzAdvance
+
+    TonnetzAdvance tonnetzAdvance() const { return ModelUtils::clampedEnum(TonnetzAdvance(int(_tonnetzExtra.advance))); }
+    void setTonnetzAdvance(TonnetzAdvance advance) { _tonnetzExtra.advance = int(ModelUtils::clampedEnum(advance)); }
+
+    // a track cannot advance itself: its own gate is skipped
+    void editTonnetzAdvance(int value, bool shift) {
+        auto advance = ModelUtils::adjustedEnum(tonnetzAdvance(), value);
+        if (isOwnTrack(advance)) {
+            advance = ModelUtils::adjustedEnum(advance, value > 0 ? 1 : -1);
+            if (isOwnTrack(advance)) {
+                advance = tonnetzAdvance();
+            }
+        }
+        setTonnetzAdvance(advance);
+    }
+
+    bool isOwnTrack(TonnetzAdvance advance) const {
+        return advance >= TonnetzAdvance::Track1 && int(advance) - int(TonnetzAdvance::Track1) == _trackIndex;
+    }
+
+    void printTonnetzAdvance(StringBuilder &str) const {
+        auto advance = tonnetzAdvance();
+        if (advance == TonnetzAdvance::Sequence) {
+            str("Sequence");
+        } else if (advance <= TonnetzAdvance::CvIn4) {
+            str("CV In %d", int(advance) - int(TonnetzAdvance::CvIn1) + 1);
+        } else {
+            str("Track %d", int(advance) - int(TonnetzAdvance::Track1) + 1);
+        }
+    }
+
     // steps
 
     const StepArray &steps() const { return _steps; }
@@ -423,6 +695,8 @@ public:
 
     void clear();
     void clearSteps();
+    void clearTonnetzSettings();
+    void clearTonnetzRange();
 
     bool isEdited() const;
 
@@ -453,15 +727,41 @@ private:
     int8_t _trackIndex = -1;
     Routable<int8_t> _scale;
     Routable<int8_t> _rootNote;
+    uint8_t _tonnetzHome;                           // Tonnetz home octave, stored minus TonnetzHomeOctaveMin (in what was padding)
     Routable<uint16_t> _divisor;
     uint8_t _resetMeasure;
     Routable<Types::RunMode> _runMode;
     Routable<uint8_t> _firstStep;
     Routable<uint8_t> _lastStep;
+    // Tonnetz range, in what was padding
+    union {
+        uint8_t raw;
+        BitField<uint8_t, 0, 4> down;               // octaves below the home octave
+        BitField<uint8_t, 4, 4> up;                 // octaves above the home octave
+    } _tonnetzRange;
 
     StepArray _steps;
 
     uint8_t _edited;
 
+    // Tonnetz settings, packed into what was padding.
+    union {
+        uint8_t raw;
+        BitField<uint8_t, 0, 3> distance;           // 1 to 8, stored minus 1
+        BitField<uint8_t, 3, 4> advance;            // TonnetzAdvance
+        // 1 bit left
+    } _tonnetzExtra;
+    union {
+        uint16_t raw;
+        BitField<uint16_t, 0, 1> mode;              // Mode
+        BitField<uint16_t, 1, 3> grid;              // Tonnetz::Grid
+        BitField<uint16_t, 4, 1> startChord;        // Tonnetz::StartChord
+        BitField<uint16_t, 5, 4> directionSource;   // TonnetzDirectionSource
+        BitField<uint16_t, 9, 1> cvRead;            // TonnetzCvRead
+        BitField<uint16_t, 10, TonnetzZeroZone::Bits> zeroZone;
+        // 1 bit left
+    } _tonnetz;
+
     friend class NoteTrack;
+    friend class ClipBoard;
 };

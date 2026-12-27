@@ -105,6 +105,7 @@ TrackEngine::TickResult CurveTrackEngine::tick(uint32_t tick) {
         _linkData.divisor = divisor;
         _linkData.relativeTick = relativeTick;
         _linkData.sequenceState = &_sequenceState;
+        _linkData.reset = relativeTick == 0;
     }
 
     TickResult result = TickResult::NoUpdate;

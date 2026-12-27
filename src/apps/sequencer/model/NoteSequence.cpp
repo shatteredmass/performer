@@ -26,6 +26,8 @@ Types::LayerRange NoteSequence::layerRange(Layer layer) {
     CASE(NoteVariationRange)
     CASE(NoteVariationProbability)
     CASE(Condition)
+    case Layer::TonnetzDirection:
+        return { -1, 1 };
     case Layer::Last:
         break;
     }
@@ -66,6 +68,8 @@ int NoteSequence::layerDefaultValue(Layer layer)
         return step.noteVariationProbability();
     case Layer::Condition:
         return int(step.condition());
+    case Layer::TonnetzDirection:
+        return step.tonnetzDirectionValue();
     case Layer::Last:
         break;
     }
@@ -101,6 +105,8 @@ int NoteSequence::Step::layerValue(Layer layer) const {
         return noteVariationProbability();
     case Layer::Condition:
         return int(condition());
+    case Layer::TonnetzDirection:
+        return tonnetzDirectionValue();
     case Layer::Last:
         break;
     }
@@ -149,6 +155,9 @@ void NoteSequence::Step::setLayerValue(Layer layer, int value) {
     case Layer::Condition:
         setCondition(Types::Condition(value));
         break;
+    case Layer::TonnetzDirection:
+        setTonnetzDirectionValue(value);
+        break;
     case Layer::Last:
         break;
     }
@@ -170,6 +179,7 @@ void NoteSequence::Step::clear() {
     setNoteVariationRange(0);
     setNoteVariationProbability(NoteVariationProbability::Max);
     setCondition(Types::Condition::Off);
+    setTonnetzDirection(Tonnetz::Direction::Back);
 }
 
 void NoteSequence::Step::write(VersionedSerializedWriter &writer) const {
@@ -230,7 +240,29 @@ void NoteSequence::clear() {
     setFirstStep(0);
     setLastStep(15);
 
+    clearTonnetzSettings();
+
     clearSteps();
+}
+
+void NoteSequence::clearTonnetzSettings() {
+    _tonnetzExtra.raw = 0;
+    _tonnetz.raw = 0;
+    setMode(Mode::Normal);
+    setTonnetzGrid(Tonnetz::Grid::Chromatic);
+    setTonnetzStartChord(Tonnetz::StartChord::Major);
+    setTonnetzDirectionSource(TonnetzDirectionSource::Steps);
+    setTonnetzDistance(1);
+    setTonnetzCvRead(TonnetzCvRead::Level);
+    setTonnetzZeroZone(5);
+    setTonnetzAdvance(TonnetzAdvance::Sequence);
+    clearTonnetzRange();
+}
+
+void NoteSequence::clearTonnetzRange() {
+    setTonnetzHomeOctave(TonnetzHomeOctaveDefault);
+    setTonnetzRangeDown(TonnetzRangeDefault);
+    setTonnetzRangeUp(TonnetzRangeDefault);
 }
 
 void NoteSequence::clearSteps() {
@@ -290,6 +322,11 @@ void NoteSequence::write(VersionedSerializedWriter &writer) const {
     writer.write(_lastStep.base);
 
     writeArray(writer, _steps);
+
+    writer.write(_tonnetz.raw);
+    writer.write(_tonnetzExtra.raw);
+    writer.write(_tonnetzHome);
+    writer.write(_tonnetzRange.raw);
 }
 
 void NoteSequence::read(VersionedSerializedReader &reader) {
@@ -306,4 +343,21 @@ void NoteSequence::read(VersionedSerializedReader &reader) {
     reader.read(_lastStep.base);
 
     readArray(reader, _steps);
+
+    if (reader.dataVersion() >= ProjectVersion::Version33) {
+        reader.read(_tonnetz.raw);
+        reader.read(_tonnetzExtra.raw);
+        if (reader.dataVersion() >= ProjectVersion::Version34) {
+            reader.read(_tonnetzHome);
+            reader.read(_tonnetzRange.raw);
+            // sanitize
+            setTonnetzHomeOctave(tonnetzHomeOctave());
+            setTonnetzRangeDown(tonnetzRangeDown());
+            setTonnetzRangeUp(tonnetzRangeUp());
+        } else {
+            clearTonnetzRange();
+        }
+    } else {
+        clearTonnetzSettings();
+    }
 }

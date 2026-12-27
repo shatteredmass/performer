@@ -40,6 +40,7 @@ private:
         // aux modes
         UserScale       = PageKeyMap::UserScale,
         Monitor         = PageKeyMap::Monitor,
+        Tonnetz         = PageKeyMap::Tonnetz,
         System          = PageKeyMap::System,
 
         Last,

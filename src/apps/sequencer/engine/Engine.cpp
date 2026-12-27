@@ -49,7 +49,7 @@ void Engine::init() {
     // setup track engines
     updateTrackSetups();
     reset();
-    resetEnvelopeTransport();
+    resetTransport();
 
     _lastSystemTicks = os::ticks();
 }
@@ -111,8 +111,9 @@ void Engine::update() {
         case Clock::Reset:
             // DBG("RESET");
             reset();
-            // only a real Reset reaches Envelope Tracks (Clock::Start must not stop their Runs);
-            // applied after updateTrackSetups(), when every track engine matches its track
+            // only a real Reset reaches Envelope Tracks and trigger-advanced Tonnetz walks
+            // (Clock::Start must not stop their Runs or walks); applied after updateTrackSetups(),
+            // when every track engine matches its track
             _envelopeResetPending = true;
             _state.setRunning(false);
             break;
@@ -133,14 +134,14 @@ void Engine::update() {
     if (_envelopeProjectChanged) {
         _envelopeProjectChanged = false;
         _envelopeResetPending = false;
-        resetEnvelopeTransport();
+        resetTransport();
     } else {
         // a late pass (engine suspended or locked): play the missed time first, as if no pass
         // had been missed, then apply a Reset that came in meanwhile
         replayEnvelopeTracks(_passMs);
         if (_envelopeResetPending) {
             _envelopeResetPending = false;
-            resetEnvelopeTransport();
+            resetTransport();
         }
     }
 
@@ -533,11 +534,15 @@ void Engine::drainEnvelopeTriggers(uint32_t timeMs) {
     }
 }
 
-void Engine::resetEnvelopeTransport() {
+// Transport Reset and project load, for tracks that run without the transport:
+// Envelope tracks, and note tracks whose Tonnetz walk is advanced by triggers.
+void Engine::resetTransport() {
     _pendingEnvelopeTriggers = 0;
     for (auto trackEngine : _trackEngines) {
         if (trackEngine->trackMode() == Track::TrackMode::Envelope) {
             trackEngine->as<EnvelopeTrackEngine>().resetTransport();
+        } else if (trackEngine->trackMode() == Track::TrackMode::Note) {
+            trackEngine->as<NoteTrackEngine>().resetTransport();
         }
     }
 }

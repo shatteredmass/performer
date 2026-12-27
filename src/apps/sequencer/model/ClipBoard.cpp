@@ -78,7 +78,10 @@ void ClipBoard::pasteTrack(Track &track) const {
 void ClipBoard::pasteNoteSequence(NoteSequence &noteSequence) const {
     if (canPasteNoteSequence()) {
         Model::WriteLock lock;
+        // the copy keeps the track it was copied from: restore the destination's
+        int trackIndex = noteSequence.trackIndex();
         noteSequence = _container.as<NoteSequence>();
+        noteSequence.setTrackIndex(trackIndex);
     }
 }
 

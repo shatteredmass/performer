@@ -27,6 +27,7 @@
 #include "SystemPage.h"
 #include "TempoPage.h"
 #include "TextInputPage.h"
+#include "TonnetzPage.h"
 #include "TopPage.h"
 #include "TrackPage.h"
 #include "UserScalePage.h"
@@ -56,6 +57,7 @@ struct Pages {
     UserScalePage userScale;
     OverviewPage overview;
     SystemPage system;
+    TonnetzPage tonnetz;
     // modal pages
     TempoPage tempo;
     ClockSetupPage clockSetup;
@@ -97,6 +99,7 @@ struct Pages {
         userScale(manager, context),
         overview(manager, context),
         system(manager, context),
+        tonnetz(manager, context),
         // modal pages
         tempo(manager, context),
         clockSetup(manager, context),
