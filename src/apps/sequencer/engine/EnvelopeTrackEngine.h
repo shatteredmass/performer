@@ -101,6 +101,7 @@ private:
 
     // trigger input
     bool _triggerArmed = false;
+    EnvelopeTrack::TriggerInput _lastTriggerInput = EnvelopeTrack::TriggerInput::None;
     bool _autoStartPending = false;
 
     // Reset: CV falls from _rampFromMv to the low level over ResetRampMs, then Auto Start fires

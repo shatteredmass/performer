@@ -15,8 +15,12 @@ void ClipBoard::clear() {
 
 void ClipBoard::copyTrack(const Track &track) {
     _type = Type::Track;
-    _container.as<Track>().setTrackMode(track.trackMode());
-    _container.as<Track>() = track;
+    // construct a Track in the shared storage first: it may hold a sequence or pattern copied
+    // earlier, whose bytes would otherwise pass for a track mode and track pointers
+    auto &copy = *_container.create<Track>();
+    copy._trackMode = Track::TrackMode::Last; // Track() leaves the mode as the storage held it
+    copy.setTrackMode(track.trackMode());     // a real change: builds the container for this mode
+    copy = track;
 }
 
 void ClipBoard::copyNoteSequence(const NoteSequence &noteSequence) {

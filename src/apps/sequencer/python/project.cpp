@@ -56,6 +56,17 @@ static void saveProject(const Project &project, const std::string &filename) {
 
 void register_project(py::module &m) {
     // ------------------------------------------------------------------------
+    // PlayState (mutes only)
+    // ------------------------------------------------------------------------
+
+    py::class_<PlayState> playState(m, "PlayState");
+    playState
+        .def("muteTrack", [] (PlayState &playState, int track) { playState.muteTrack(track); }, "track"_a)
+        .def("unmuteTrack", [] (PlayState &playState, int track) { playState.unmuteTrack(track); }, "track"_a)
+        .def("toggleMuteTrack", [] (PlayState &playState, int track) { playState.toggleMuteTrack(track); }, "track"_a)
+    ;
+
+    // ------------------------------------------------------------------------
     // Project
     // ------------------------------------------------------------------------
 
@@ -95,6 +106,7 @@ void register_project(py::module &m) {
         .def_property_readonly("midiOutput", [] (Project &project) { return &project.midiOutput(); })
         .def_property("selectedTrackIndex", &Project::selectedTrackIndex, &Project::setSelectedTrackIndex)
         .def_property("selectedPatternIndex", &Project::selectedPatternIndex, &Project::setSelectedPatternIndex)
+        .def_property("selectedEnvelopeIndex", &Project::selectedEnvelopeIndex, &Project::setSelectedEnvelopeIndex)
         .def_property("selectedNoteSequenceLayer", &Project::selectedNoteSequenceLayer, &Project::setSelectedNoteSequenceLayer)
         .def_property("selectedCurveSequenceLayer", &Project::selectedCurveSequenceLayer, &Project::setSelectedCurveSequenceLayer)
         .def("clear", &Project::clear)
@@ -406,7 +418,7 @@ void register_project(py::module &m) {
         .def_property("triggerThreshold", &EnvelopeTrack::triggerThreshold, &EnvelopeTrack::setTriggerThreshold)
         .def_property("autoStart", &EnvelopeTrack::autoStart, &EnvelopeTrack::setAutoStart)
         .def_property("gateMode", &EnvelopeTrack::gateMode, &EnvelopeTrack::setGateMode)
-        .def_property("pulseEvent", &EnvelopeTrack::pulseEvent, &EnvelopeTrack::setPulseEvent)
+        .def_property("pulseEvents", &EnvelopeTrack::pulseEvents, &EnvelopeTrack::setPulseEvents)
         .def_property("timeScaleIndex", &EnvelopeTrack::timeScaleIndex, routableSetter(&EnvelopeTrack::setTimeScaleIndex))
         .def_property_readonly("timeScale", &EnvelopeTrack::timeScale)
         .def_property("eventBias", &EnvelopeTrack::eventBias, routableSetter(&EnvelopeTrack::setEventBias))
@@ -448,6 +460,14 @@ void register_project(py::module &m) {
         .value("CvIn2", EnvelopeTrack::TriggerInput::CvIn2)
         .value("CvIn3", EnvelopeTrack::TriggerInput::CvIn3)
         .value("CvIn4", EnvelopeTrack::TriggerInput::CvIn4)
+        .value("Track1", EnvelopeTrack::TriggerInput::Track1)
+        .value("Track2", EnvelopeTrack::TriggerInput::Track2)
+        .value("Track3", EnvelopeTrack::TriggerInput::Track3)
+        .value("Track4", EnvelopeTrack::TriggerInput::Track4)
+        .value("Track5", EnvelopeTrack::TriggerInput::Track5)
+        .value("Track6", EnvelopeTrack::TriggerInput::Track6)
+        .value("Track7", EnvelopeTrack::TriggerInput::Track7)
+        .value("Track8", EnvelopeTrack::TriggerInput::Track8)
         .export_values()
     ;
 

@@ -85,7 +85,6 @@ void TrackPage::setTrack(Track &track) {
         break;
     case Track::TrackMode::Envelope:
         _envelopeTrackListModel.setTrack(track.envelopeTrack());
-        _envelopeTrackListModel.setProject(_project);
         newListModel = &_envelopeTrackListModel;
         break;
     case Track::TrackMode::Last:

@@ -66,13 +66,20 @@ NoteSequenceEditPage::NoteSequenceEditPage(PageManager &manager, PageContext &co
 }
 
 void NoteSequenceEditPage::enter() {
+    _monitorTrackIndex = _project.selectedTrackIndex();
     updateMonitorStep();
 
     _showDetail = false;
 }
 
 void NoteSequenceEditPage::exit() {
-    _engine.selectedTrackEngine().as<NoteTrackEngine>().setMonitorStep(-1);
+    // the page exits after the selection moved on (a track button): clear monitoring on the track
+    // this page edited, and only while it is still a Note track. The newly selected track's engine
+    // may be of any mode, and must not be written to as a NoteTrackEngine.
+    auto &trackEngine = _engine.trackEngine(_monitorTrackIndex);
+    if (trackEngine.trackMode() == Track::TrackMode::Note) {
+        trackEngine.as<NoteTrackEngine>().setMonitorStep(-1);
+    }
 }
 
 void NoteSequenceEditPage::draw(Canvas &canvas) {

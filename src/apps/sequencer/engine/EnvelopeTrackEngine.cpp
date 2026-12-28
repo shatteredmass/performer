@@ -162,15 +162,36 @@ uint32_t EnvelopeTrackEngine::roll() {
 
 void EnvelopeTrackEngine::updateTriggerInput(uint32_t now) {
     auto input = _envelopeTrack.triggerInput();
+    bool changed = input != _lastTriggerInput;
+    _lastTriggerInput = input;
     if (input == EnvelopeTrack::TriggerInput::None) {
         _triggerArmed = false;
+        return;
+    }
+
+    int sourceTrack = _envelopeTrack.triggerSourceTrack();
+    if (sourceTrack >= 0) {
+        // another track's gate, as if patched into a CV input: trigger on its rising edge.
+        // A gate that is already high when the source is chosen must fall first.
+        bool gate = _engine.trackEngine(sourceTrack).unmutedGate();
+        if (changed) {
+            _triggerArmed = !gate;
+        } else if (_triggerArmed && gate) {
+            _triggerArmed = false;
+            trigger(now);
+        } else if (!gate) {
+            _triggerArmed = true;
+        }
         return;
     }
 
     float volts = _engine.cvInput().channel(int(input) - int(EnvelopeTrack::TriggerInput::CvIn1));
     float threshold = _envelopeTrack.triggerThreshold() * 0.001f;
 
-    if (_triggerArmed) {
+    if (changed) {
+        // an input that is already high when chosen must fall first, as with a track gate
+        _triggerArmed = volts < threshold - 0.1f;
+    } else if (_triggerArmed) {
         if (volts > threshold) {
             _triggerArmed = false;
             trigger(now);
@@ -233,7 +254,7 @@ void EnvelopeTrackEngine::beginSegment(int segment, uint32_t startMs) {
 }
 
 void EnvelopeTrackEngine::fireEvent(Event event, uint32_t now) {
-    if (_envelopeTrack.gateMode() == EnvelopeTrack::GateMode::Pulse && _envelopeTrack.pulseEvent() == event) {
+    if (_envelopeTrack.gateMode() == EnvelopeTrack::GateMode::Pulse && _envelopeTrack.pulseOn(event)) {
         _pulseActive = true;
         _pulseStartMs = now;
     }

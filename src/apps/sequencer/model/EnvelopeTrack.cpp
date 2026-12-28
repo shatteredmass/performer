@@ -1,4 +1,5 @@
 #include "EnvelopeTrack.h"
+#include "ProjectVersion.h"
 
 #include <cmath>
 
@@ -189,7 +190,7 @@ void EnvelopeTrack::clear() {
     setTriggerThreshold(1000);
     setAutoStart(false);
     setGateMode(GateMode::Busy);
-    setPulseEvent(Event::End);
+    setPulseEvents(1 << int(Event::End));
     setTimeScaleIndex(50);
     setEventBias(0);
 
@@ -203,7 +204,7 @@ void EnvelopeTrack::write(VersionedSerializedWriter &writer) const {
     writer.write(_triggerThreshold);
     writer.write(_autoStart);
     writer.write(_gateMode);
-    writer.write(_pulseEvent);
+    writer.write(_pulseEvents);
     writer.write(_timeScale.base);
     writer.write(_eventBias.base);
     writeArray(writer, _sequences);
@@ -214,7 +215,11 @@ void EnvelopeTrack::read(VersionedSerializedReader &reader) {
     reader.read(_triggerThreshold);
     reader.read(_autoStart);
     reader.read(_gateMode);
-    reader.read(_pulseEvent);
+    reader.read(_pulseEvents);
+    if (reader.dataVersion() < ProjectVersion::Version35) {
+        // one Pulse Event (an Event index) before Version35
+        _pulseEvents = _pulseEvents < EventCount ? (1 << _pulseEvents) : (1 << int(Event::End));
+    }
     reader.read(_timeScale.base);
     reader.read(_eventBias.base);
     readArray(reader, _sequences);
@@ -223,7 +228,7 @@ void EnvelopeTrack::read(VersionedSerializedReader &reader) {
     setTriggerInput(_triggerInput);
     setTriggerThreshold(_triggerThreshold);
     setGateMode(_gateMode);
-    setPulseEvent(_pulseEvent);
+    setPulseEvents(_pulseEvents);
     setTimeScaleIndex(_timeScale.base);
     setEventBias(_eventBias.base);
 }

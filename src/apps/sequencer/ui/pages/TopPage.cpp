@@ -194,13 +194,18 @@ void TopPage::setMode(Mode mode) {
         break;
     case Mode::System:
         if (mode != _lastMode) {
+            // the mode becomes System only once confirmed: until then a track selected meanwhile still
+            // re-picks the page below the dialog for the new track (else e.g. a STEPS page stays up
+            // for a track of another mode)
             _manager.pages().confirmation.show("DO YOU REALLY WANT TO ENTER SYSTEM PAGE?", [this] (bool result) {
                 if (result) {
                     setMainPage(_manager.pages().system);
+                    _mode = Mode::System;
                 } else {
                     setMode(_lastMode);
                 }
             });
+            return;
         }
         break;
     default:
@@ -229,8 +234,10 @@ void TopPage::setSequencePage() {
         setMainPage(pages.curveSequence);
         break;
     case Track::TrackMode::MidiCv:
-    case Track::TrackMode::Envelope:
         setMainPage(pages.track);
+        break;
+    case Track::TrackMode::Envelope:
+        setMainPage(pages.envelopeSequence);
         break;
     case Track::TrackMode::Last:
         break;
@@ -248,8 +255,10 @@ void TopPage::setSequenceEditPage() {
         setMainPage(pages.curveSequenceEdit);
         break;
     case Track::TrackMode::MidiCv:
-    case Track::TrackMode::Envelope:
         setMainPage(pages.track);
+        break;
+    case Track::TrackMode::Envelope:
+        setMainPage(pages.envelopeSequenceEdit);
         break;
     case Track::TrackMode::Last:
         break;

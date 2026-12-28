@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdlib>
+
 #include "Config.h"
 #include "Serialize.h"
 #include "ModelUtils.h"
@@ -98,6 +100,14 @@ public:
         CvIn2,
         CvIn3,
         CvIn4,
+        Track1, // the gate of another track: Track1..Track8 (CONFIG_TRACK_COUNT)
+        Track2,
+        Track3,
+        Track4,
+        Track5,
+        Track6,
+        Track7,
+        Track8,
         Last
     };
 
@@ -301,18 +311,42 @@ public:
     // triggerInput
 
     TriggerInput triggerInput() const { return _triggerInput; }
-    void setTriggerInput(TriggerInput triggerInput) { _triggerInput = ModelUtils::clampedEnum(triggerInput); }
+    void setTriggerInput(TriggerInput triggerInput) {
+        triggerInput = ModelUtils::clampedEnum(triggerInput);
+        // a track can't listen to its own gate
+        _triggerInput = triggerInput == ownTrackInput() ? TriggerInput::None : triggerInput;
+    }
 
     void editTriggerInput(int value, bool shift) {
-        setTriggerInput(ModelUtils::adjustedEnum(triggerInput(), value));
+        // step over this track's own gate
+        int input = int(triggerInput());
+        int dir = value > 0 ? 1 : -1;
+        for (int steps = std::abs(value); steps > 0; --steps) {
+            int next = input + dir;
+            if (next == int(ownTrackInput())) {
+                next += dir;
+            }
+            if (next < 0 || next >= int(TriggerInput::Last)) {
+                break;
+            }
+            input = next;
+        }
+        setTriggerInput(TriggerInput(input));
     }
 
     void printTriggerInput(StringBuilder &str) const {
         if (triggerInput() == TriggerInput::None) {
             str("None");
+        } else if (triggerSourceTrack() >= 0) {
+            str("T%d", triggerSourceTrack() + 1);
         } else {
             str("CV In %d", int(triggerInput()) - int(TriggerInput::CvIn1) + 1);
         }
+    }
+
+    // the track whose gate triggers this one, or -1 for None and the CV inputs
+    int triggerSourceTrack() const {
+        return triggerInput() >= TriggerInput::Track1 ? int(triggerInput()) - int(TriggerInput::Track1) : -1;
     }
 
     // triggerThreshold in mV
@@ -357,18 +391,14 @@ public:
         str(gateModeName(gateMode()));
     }
 
-    // pulseEvent
+    // pulseEvents: the Events that give a pulse in Gate Mode Pulse, a bitmask (bit = Event)
 
-    Event pulseEvent() const { return _pulseEvent; }
-    void setPulseEvent(Event event) { _pulseEvent = ModelUtils::clampedEnum(event); }
+    static constexpr uint8_t AllPulseEvents = (1 << EventCount) - 1;
 
-    void editPulseEvent(int value, bool shift) {
-        setPulseEvent(ModelUtils::adjustedEnum(pulseEvent(), value));
-    }
-
-    void printPulseEvent(StringBuilder &str) const {
-        str(eventName(pulseEvent()));
-    }
+    uint8_t pulseEvents() const { return _pulseEvents; }
+    void setPulseEvents(uint8_t events) { _pulseEvents = events & AllPulseEvents; }
+    bool pulseOn(Event event) const { return _pulseEvents & (1 << int(event)); }
+    void togglePulse(Event event) { setPulseEvents(_pulseEvents ^ (1 << int(event))); }
 
     // timeScale: index 0..100 on a log scale, 0 = x0.1, 50 = x1, 100 = x10
 
@@ -436,14 +466,22 @@ public:
     void read(VersionedSerializedReader &reader);
 
 private:
-    void setTrackIndex(int trackIndex) { _trackIndex = trackIndex; }
+    void setTrackIndex(int trackIndex) {
+        _trackIndex = trackIndex;
+        // a track copied or pasted onto the track it listened to must not listen to itself
+        setTriggerInput(_triggerInput);
+    }
+
+    TriggerInput ownTrackInput() const {
+        return _trackIndex >= 0 ? TriggerInput(int(TriggerInput::Track1) + _trackIndex) : TriggerInput::Last;
+    }
 
     int8_t _trackIndex = -1;
     TriggerInput _triggerInput;
     int16_t _triggerThreshold;
     bool _autoStart;
     GateMode _gateMode;
-    Event _pulseEvent;
+    uint8_t _pulseEvents;
     Routable<uint8_t> _timeScale;
     Routable<int8_t> _eventBias;
 

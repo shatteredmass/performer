@@ -5,23 +5,18 @@
 #include "RoutableListModel.h"
 
 #include "model/EnvelopeTrack.h"
-#include "model/Project.h"
 
-// Per-track settings of an Envelope Track (SPEC.md 3.3).
+// Per-track settings of an Envelope Track, shown on the Track page: what starts a Run and what
+// the track outputs. Threshold shows only while a CV input is the Trigger Input. Pulse At is set on
+// the Envelope page, next to the Events it marks.
 class EnvelopeTrackListModel : public RoutableListModel {
 public:
     void setTrack(EnvelopeTrack &track) {
         _track = &track;
     }
 
-    // The Rise/Top/Fall rows edit the selected pattern's envelopes. The pattern is looked up on
-    // every access, because a snapshot changes selectedPatternIndex() without re-entering the page.
-    void setProject(Project &project) {
-        _project = &project;
-    }
-
     virtual int rows() const override {
-        return Last;
+        return showThreshold() ? Last : Last - 1;
     }
 
     virtual int columns() const override {
@@ -30,20 +25,20 @@ public:
 
     virtual void cell(int row, int column, StringBuilder &str) const override {
         if (column == 0) {
-            formatName(Item(row), str);
+            str(itemName(itemForRow(row)));
         } else if (column == 1) {
-            formatValue(Item(row), str);
+            formatValue(itemForRow(row), str);
         }
     }
 
     virtual void edit(int row, int column, int value, bool shift) override {
         if (column == 1) {
-            editValue(Item(row), value, shift);
+            editValue(itemForRow(row), value, shift);
         }
     }
 
     virtual Routing::Target routingTarget(int row) const override {
-        switch (Item(row)) {
+        switch (itemForRow(row)) {
         case TimeScale:
             return Routing::Target::TimeScale;
         case EventBias:
@@ -55,15 +50,10 @@ public:
 
 private:
     enum Item {
-        Envelope,
-        Rise,
-        Top,
-        Fall,
         TriggerInput,
         TriggerThreshold,
         AutoStart,
         GateMode,
-        PulseEvent,
         TimeScale,
         EventBias,
         Last
@@ -71,15 +61,10 @@ private:
 
     static const char *itemName(Item item) {
         switch (item) {
-        case Envelope:         return "Envelope";
-        case Rise:             return "Rise";
-        case Top:              return "Top";
-        case Fall:             return "Fall";
         case TriggerInput:      return "Trigger Input";
         case TriggerThreshold:  return "Threshold";
         case AutoStart:         return "Auto Start";
         case GateMode:          return "Gate Mode";
-        case PulseEvent:        return "Pulse Event";
         case TimeScale:         return "Time Scale";
         case EventBias:         return "Event Bias";
         case Last:              break;
@@ -87,20 +72,20 @@ private:
         return nullptr;
     }
 
-    void formatName(Item item, StringBuilder &str) const {
-        str(itemName(item));
+    bool showThreshold() const {
+        return _track->triggerInput() >= EnvelopeTrack::TriggerInput::CvIn1 && _track->triggerSourceTrack() < 0;
+    }
+
+    // rows skip Threshold while it is hidden
+    Item itemForRow(int row) const {
+        if (!showThreshold() && row >= TriggerThreshold) {
+            ++row;
+        }
+        return Item(row);
     }
 
     void formatValue(Item item, StringBuilder &str) const {
         switch (item) {
-        case Envelope:
-            str("%d", envelopeIndex() + 1);
-            break;
-        case Rise:
-        case Top:
-        case Fall:
-            sequence().envelope(envelopeIndex()).segment(int(item) - int(Item::Rise)).printFixedLength(str);
-            break;
         case TriggerInput:
             _track->printTriggerInput(str);
             break;
@@ -112,9 +97,6 @@ private:
             break;
         case GateMode:
             _track->printGateMode(str);
-            break;
-        case PulseEvent:
-            _track->printPulseEvent(str);
             break;
         case TimeScale:
             _track->printTimeScale(str);
@@ -129,17 +111,6 @@ private:
 
     void editValue(Item item, int value, bool shift) {
         switch (item) {
-        case Envelope:
-            _envelopeIndex = clamp(envelopeIndex() + value, 0, sequence().envelopeCount() - 1);
-            break;
-        case Rise:
-        case Top:
-        case Fall: {
-            int segmentIndex = int(item) - int(Item::Rise);
-            sequence().envelope(envelopeIndex()).segment(segmentIndex)
-                .editFixedLength(value, shift, item == Item::Top);
-            break;
-        }
         case TriggerInput:
             _track->editTriggerInput(value, shift);
             break;
@@ -152,9 +123,6 @@ private:
         case GateMode:
             _track->editGateMode(value, shift);
             break;
-        case PulseEvent:
-            _track->editPulseEvent(value, shift);
-            break;
         case TimeScale:
             _track->editTimeScale(value, shift);
             break;
@@ -166,16 +134,5 @@ private:
         }
     }
 
-    EnvelopeTrack::Sequence &sequence() const {
-        return _track->sequence(_project->selectedPatternIndex());
-    }
-
-    // patterns can have different Envelope Counts, so clamp on use
-    int envelopeIndex() const {
-        return clamp(_envelopeIndex, 0, sequence().envelopeCount() - 1);
-    }
-
     EnvelopeTrack *_track;
-    Project *_project = nullptr;
-    int _envelopeIndex = 0;
 };

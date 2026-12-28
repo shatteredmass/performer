@@ -101,6 +101,9 @@ enum ProjectVersion {
     // added NoteSequence Tonnetz home octave, range down and range up
     Version34 = 34,
 
+    // changed EnvelopeTrack::pulseEvent (one Event) to EnvelopeTrack::pulseEvents (a set)
+    Version35 = 35,
+
     // automatically derive latest version
     Last,
     Latest = Last - 1,

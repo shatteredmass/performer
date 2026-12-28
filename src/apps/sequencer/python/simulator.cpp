@@ -21,6 +21,16 @@ void register_simulator(py::module &m) {
         .def("setDio", &Simulator::setDio)
         .def("sendMidi", &Simulator::sendMidi)
         .def("screenshot", &Simulator::screenshot)
+        // the LCD as width * height bytes, one 4-bit gray level per pixel, row by row
+        .def("lcd", [] (Simulator &simulator) {
+            const auto &frameBuffer = simulator.targetState().lcd.state;
+            return py::bytes(reinterpret_cast<const char *>(frameBuffer.data()), frameBuffer.size());
+        })
+        // an LED (MatrixMap index) as (red, green)
+        .def("led", [] (Simulator &simulator, int index) {
+            const auto &state = simulator.targetState().led.state;
+            return py::make_tuple(bool(state[index * 2]), bool(state[index * 2 + 1]));
+        })
         .def_property_readonly("targetState", &Simulator::targetState, py::return_value_policy::reference)
     ;
 

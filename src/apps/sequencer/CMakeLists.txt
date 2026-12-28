@@ -73,6 +73,8 @@ set(sources
     ui/pages/ConfirmationPage.cpp
     ui/pages/ContextMenuPage.cpp
     ui/pages/CurveSequenceEditPage.cpp
+    ui/pages/EnvelopeSequenceEditPage.cpp
+    ui/pages/EnvelopeSequencePage.cpp
     ui/pages/CurveSequencePage.cpp
     ui/pages/FileSelectPage.cpp
     ui/pages/GeneratorPage.cpp

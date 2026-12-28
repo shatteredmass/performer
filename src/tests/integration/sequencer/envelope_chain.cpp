@@ -8,7 +8,7 @@
 
 #include "envelope_rig.h"
 
-#include "ui/model/EnvelopeTrackListModel.h"
+#include "ui/model/EnvelopeSequenceListModel.h"
 
 //----------------------------------------
 // Behavior checks
@@ -125,7 +125,7 @@ static void testTopSegmentAndGates() {
         p.track(0).envelopeTrack().setGateMode(EnvelopeTrack::GateMode::Top);
         p.track(1).envelopeTrack().setGateMode(EnvelopeTrack::GateMode::Top);
         p.track(2).envelopeTrack().setGateMode(EnvelopeTrack::GateMode::Pulse);
-        p.track(2).envelopeTrack().setPulseEvent(Event::Peak);
+        p.track(2).envelopeTrack().setPulseEvents(1 << int(Event::Peak));
     });
     CHECK(near(rig.cv(0), -2.f), "idle at low before any run: %f", rig.cv(0));
 
@@ -444,6 +444,426 @@ static void testResetWithModeSwitch() {
     CHECK(rig.env(1).runsStarted() == 1, "Auto Start after Reset: %u runs", rig.env(1).runsStarted());
 }
 
+
+static void testPulseEvents() {
+    g_case = "pulse events";
+    // Rise, Top, Fall 100 ms each; count gate pulses over one Run for several sets of Pulse Events
+    auto pulsesPerRun = [] (uint8_t events, bool zeroTop) {
+        Rig rig([events, zeroTop] (Project &p) {
+            makeEnvelopeTracks(p, 1);
+            auto &track = p.track(0).envelopeTrack();
+            track.setGateMode(EnvelopeTrack::GateMode::Pulse);
+            track.setPulseEvents(events);
+            setFixed(track.sequence(0).envelope(0), indexForMs(100), zeroTop ? Zero : indexForMs(100), indexForMs(100));
+        });
+        int pulses = 0;
+        bool last = false;
+        rig.onPass([&] () {
+            bool gate = rig.gate(0);
+            pulses += (gate && !last) ? 1 : 0;
+            last = gate;
+        });
+        rig.env(0).trigger();
+        rig.run(500);
+        return pulses;
+    };
+    auto bit = [] (Event e) { return uint8_t(1 << int(e)); };
+    CHECK(pulsesPerRun(0, false) == 0, "no Pulse Events: %d pulses", pulsesPerRun(0, false));
+    CHECK(pulsesPerRun(bit(Event::End), false) == 1, "End: %d pulses", pulsesPerRun(bit(Event::End), false));
+    uint8_t three = bit(Event::Start) | bit(Event::Release) | bit(Event::End);
+    CHECK(pulsesPerRun(three, false) == 3, "Start+Release+End: %d pulses", pulsesPerRun(three, false));
+    CHECK(pulsesPerRun(EnvelopeTrack::AllPulseEvents, false) == 4, "all: %d pulses", pulsesPerRun(EnvelopeTrack::AllPulseEvents, false));
+    // Top of 0: Peak and Release are one instant, one pulse
+    CHECK(pulsesPerRun(EnvelopeTrack::AllPulseEvents, true) == 3, "all, Top 0: %d pulses", pulsesPerRun(EnvelopeTrack::AllPulseEvents, true));
+
+    g_case = "pulse events from versions 32-34";
+    // versions 32-34 stored one Pulse Event as its index: the same byte, read as a set from 35 on
+    // (33 and 34 are the Tonnetz versions on master, before the set). Every track is an Envelope
+    // track: the file holds the current layout under an older version, and 33/34 changed only Note
+    // sequences, so none may be written.
+    Rig rig([] (Project &p) { makeEnvelopeTracks(p, CONFIG_TRACK_COUNT); });
+    for (uint32_t version : { uint32_t(ProjectVersion::Version32), uint32_t(ProjectVersion::Version33), uint32_t(ProjectVersion::Version34) }) {
+        for (int e = 0; e < EnvelopeTrack::EventCount; ++e) {
+            rig.track(0).setPulseEvents(uint8_t(e)); // the raw byte such a file would hold for Event e
+            auto data = writeProject(rig.project(), version);
+            rig.engine().suspend();
+            bool ok = readProject(rig.project(), data);
+            rig.engine().resume();
+            CHECK(ok, "read failed");
+            CHECK(rig.track(0).pulseEvents() == (1 << e), "version %u Event %d read as set %d", unsigned(version), e, rig.track(0).pulseEvents());
+        }
+    }
+}
+
+
+static void testTrackGateTrigger() {
+    using TI = EnvelopeTrack::TriggerInput;
+    g_case = "track gate trigger";
+    // T1 Pulse on all four Events (100 ms Segments); T2 and T3 listen to T1 with 2 ms Envelopes
+    {
+        Rig rig([] (Project &p) {
+            makeEnvelopeTracks(p, 3);
+            auto &t1 = p.track(0).envelopeTrack();
+            t1.setGateMode(EnvelopeTrack::GateMode::Pulse);
+            t1.setPulseEvents(EnvelopeTrack::AllPulseEvents);
+            setFixed(t1.sequence(0).envelope(0), indexForMs(100), indexForMs(100), indexForMs(100));
+            for (int t = 1; t < 3; ++t) {
+                auto &track = p.track(t).envelopeTrack();
+                track.setTriggerInput(TI::Track1);
+                setFixed(track.sequence(0).envelope(0), indexForMs(1), Zero, indexForMs(1));
+            }
+        });
+        int runs[3] = { 0, 0, 0 };
+        bool last[3] = { false, false, false };
+        uint32_t firstMs[3] = { 0, 0, 0 };
+        uint32_t t0 = rig.now();
+        rig.onPass([&] () {
+            for (int t = 0; t < 3; ++t) {
+                bool active = rig.env(t).runActive();
+                if (active && !last[t]) {
+                    if (runs[t]++ == 0) firstMs[t] = rig.now() - t0;
+                }
+                last[t] = active;
+            }
+        });
+        rig.env(0).trigger();
+        rig.run(500);
+        CHECK(runs[1] == 4 && runs[2] == 4, "one Run per pulse: T2 %d, T3 %d", runs[1], runs[2]);
+        CHECK(firstMs[1] == firstMs[0], "T2 starts with T1's Start pulse: %u vs %u ms", firstMs[1], firstMs[0]);
+
+        g_case = "track gate trigger, muted source";
+        rig.project().playState().toggleMuteTrack(0);
+        rig.run(10);
+        runs[1] = 0;
+        rig.env(0).trigger();
+        rig.run(500);
+        CHECK(!rig.gate(0), "muted T1 gate jack stays low");
+        CHECK(runs[1] == 4, "muted T1 still triggers T2: %d", runs[1]);
+    }
+
+    g_case = "track gate trigger, Busy and later track";
+    // T2 Gate Busy; T1 listens to T2, so it hears it one pass later
+    {
+        Rig rig([] (Project &p) {
+            makeEnvelopeTracks(p, 2);
+            p.track(0).envelopeTrack().setTriggerInput(TI::Track2);
+            setFixed(p.track(0).envelopeTrack().sequence(0).envelope(0), indexForMs(20), Zero, indexForMs(20));
+            p.track(1).envelopeTrack().setTriggerInput(TI::CvIn1);
+            setFixed(p.track(1).envelopeTrack().sequence(0).envelope(0), indexForMs(100), Zero, indexForMs(100));
+        });
+        rig.setCv(0, 0.f);
+        rig.run(10);
+        // T2 starts inside a pass, after T1 has looked at its gate
+        rig.setCv(0, 3.f);
+        while (!rig.env(1).runActive()) {
+            rig.run(1);
+        }
+        bool sameMs = rig.env(0).runActive();
+        rig.run(1);
+        CHECK(!sameMs && rig.env(0).runActive(), "T1 starts 1 ms after T2");
+        rig.run(400);
+        CHECK(!rig.env(0).runActive(), "Busy gives one Trigger per Run");
+    }
+
+    g_case = "track gate trigger, own track";
+    {
+        Rig rig([] (Project &p) { makeEnvelopeTracks(p, 8); });
+        auto &track = rig.track(2);
+        track.setTriggerInput(TI::Track3);
+        CHECK(track.triggerInput() == TI::None, "can't listen to itself");
+        track.setTriggerInput(TI::Track2);
+        track.editTriggerInput(1, false);
+        CHECK(track.triggerInput() == TI::Track4, "editing steps over T3: %d", int(track.triggerInput()));
+        track.editTriggerInput(-1, false);
+        CHECK(track.triggerInput() == TI::Track2, "and back: %d", int(track.triggerInput()));
+        auto &last = rig.track(7);
+        last.setTriggerInput(TI::Track7);
+        last.editTriggerInput(5, false);
+        CHECK(last.triggerInput() == TI::Track7, "T8 stops at T7: %d", int(last.triggerInput()));
+        FixedStringBuilder<16> str;
+        track.printTriggerInput(str);
+        CHECK(std::string(str) == "T2", "prints %s", (const char *)str);
+    }
+
+    g_case = "track gate trigger, note track";
+    // a Note track with gates on steps 1 and 5 of 16, at 120 BPM: two notes per 2 s bar
+    {
+        Rig rig([] (Project &p) {
+            p.setTrackMode(1, Track::TrackMode::Envelope);
+            auto &sequence = p.track(0).noteTrack().sequence(0);
+            sequence.clear(); // the rig doesn't clear the project as booting does
+            sequence.step(0).setGate(true);
+            sequence.step(4).setGate(true);
+            p.track(1).envelopeTrack().setTriggerInput(TI::Track1);
+            setFixed(p.track(1).envelopeTrack().sequence(0).envelope(0), indexForMs(10), Zero, indexForMs(10));
+        });
+        int runs = 0;
+        bool last = false;
+        rig.onPass([&] () {
+            bool active = rig.env(1).runActive();
+            runs += (active && !last) ? 1 : 0;
+            last = active;
+        });
+        rig.engine().clockStart();
+        rig.run(4000 - 50);
+        CHECK(runs == 4, "two bars, two notes each: %d Runs", runs);
+    }
+}
+
+
+// standalone EnvelopeTrack bytes: 4 version bytes, then triggerInput @4, threshold @5, autoStart @7,
+// gateMode @8, pulseEvents @9
+static void readPatchedTrack(EnvelopeTrack &into, uint32_t version, int offset, uint8_t byte) {
+    EnvelopeTrack source;
+    source.clear();
+    std::vector<uint8_t> data;
+    VersionedSerializedWriter writer(
+        [&data] (const void *p, size_t len) { auto b = static_cast<const uint8_t *>(p); data.insert(data.end(), b, b + len); },
+        version
+    );
+    source.write(writer);
+    data[offset] = byte;
+    size_t pos = 0;
+    VersionedSerializedReader reader(
+        [&] (void *p, size_t len) {
+            if (pos + len <= data.size()) { std::memcpy(p, data.data() + pos, len); }
+            pos += len;
+        },
+        ProjectVersion::Latest
+    );
+    into.read(reader);
+}
+
+static void testTriggerEdges() {
+    using TI = EnvelopeTrack::TriggerInput;
+    auto bit = [] (Event e) { return uint8_t(1 << int(e)); };
+    auto countRuns = [] (Rig &rig, int track, int &runs) {
+        bool last = rig.env(track).runActive();
+        rig.onPass([&rig, track, &runs, last] () mutable {
+            bool active = rig.env(track).runActive();
+            runs += (active && !last) ? 1 : 0;
+            last = active;
+        });
+    };
+
+    g_case = "edges: paste onto the source track";
+    {
+        Rig rig([] (Project &p) {
+            makeEnvelopeTracks(p, 8);
+            p.track(1).envelopeTrack().setTriggerInput(TI::Track3);
+        });
+        rig.model().clipBoard().copyTrack(rig.project().track(1));
+        rig.model().clipBoard().pasteTrack(rig.project().track(2));
+        CHECK(rig.track(2).triggerInput() == TI::None, "pasted T2 (listening to T3) onto T3: %d", int(rig.track(2).triggerInput()));
+        rig.model().clipBoard().pasteTrack(rig.project().track(4));
+        CHECK(rig.track(4).triggerInput() == TI::Track3, "pasted onto T5 it still listens to T3");
+
+        // the clipboard shares its storage with sequences and patterns: copying a track after a
+        // sequence must not take the sequence's bytes for a track mode and pointers
+        for (int round = 0; round < 50; ++round) {
+            rig.project().track(5).envelopeTrack().sequence(0).envelope(0).setLevelLow(round * 37 - 900);
+            auto &clipBoard = rig.model().clipBoard();
+            if (round % 2) {
+                clipBoard.copyPattern(round % CONFIG_PATTERN_COUNT);
+            } else {
+                rig.project().setTrackMode(6, Track::TrackMode::Note);
+                clipBoard.copyNoteSequence(rig.project().track(6).noteTrack().sequence(0));
+            }
+            clipBoard.copyTrack(rig.project().track(5));
+            rig.project().setTrackMode(7, Track::TrackMode::Note);
+            clipBoard.pasteTrack(rig.project().track(7));
+            CHECK(rig.project().track(7).trackMode() == Track::TrackMode::Envelope &&
+                  rig.track(7).sequence(0).envelope(0).levelLow() == round * 37 - 900, "round %d: track copy after another copy", round);
+        }
+    }
+
+    g_case = "edges: track copy after a sequence copy";
+    // the clipboard's first copy is a Note sequence whose second byte (its scale) reads as track
+    // mode Envelope; a track copy into that storage must still build a real Envelope track
+    {
+        Rig rig([] (Project &p) {
+            makeEnvelopeTracks(p, 2);
+            p.track(1).envelopeTrack().sequence(0).envelope(0).setLevelLow(-1234);
+        });
+        rig.project().setTrackMode(3, Track::TrackMode::Note);
+        auto &noteSequence = rig.project().track(3).noteTrack().sequence(0);
+        noteSequence.setScale(int(Track::TrackMode::Envelope));
+        auto &clipBoard = rig.model().clipBoard();
+        clipBoard.copyNoteSequence(noteSequence);
+        clipBoard.copyTrack(rig.project().track(1));
+        clipBoard.pasteTrack(rig.project().track(0));
+        CHECK(rig.track(0).sequence(0).envelope(0).levelLow() == -1234, "pasted Envelope track intact");
+    }
+
+    g_case = "edges: two tracks pulse each other";
+    // T1 and T2 listen to each other, Pulse on End, 20 ms Runs: a loop, like patching gate to gate
+    {
+        Rig rig([&] (Project &p) {
+            makeEnvelopeTracks(p, 2);
+            for (int t = 0; t < 2; ++t) {
+                auto &track = p.track(t).envelopeTrack();
+                track.setTriggerInput(t == 0 ? TI::Track2 : TI::Track1);
+                track.setGateMode(EnvelopeTrack::GateMode::Pulse);
+                track.setPulseEvents(bit(Event::End));
+                setFixed(track.sequence(0).envelope(0), indexForMs(10), Zero, indexForMs(10));
+            }
+        });
+        rig.env(0).trigger();
+        rig.run(10000);
+        uint32_t a = rig.env(0).runsStarted(), b = rig.env(1).runsStarted();
+        // a round trip is two 20 ms Runs plus up to 1 ms of listening delay each way
+        CHECK(a >= 230 && a <= 251 && (a == b || a == b + 1), "ping-pong for 10 s: T1 %u, T2 %u Runs", a, b);
+    }
+
+    g_case = "edges: pulses closer than 10 ms";
+    // Rise 4 ms with pulses on Start and Peak: the gate stays high, so the listener hears one Trigger
+    {
+        Rig rig([&] (Project &p) {
+            makeEnvelopeTracks(p, 2);
+            auto &t1 = p.track(0).envelopeTrack();
+            t1.setGateMode(EnvelopeTrack::GateMode::Pulse);
+            t1.setPulseEvents(bit(Event::Start) | bit(Event::Peak));
+            setFixed(t1.sequence(0).envelope(0), indexForMs(4), indexForMs(100), indexForMs(100));
+            p.track(1).envelopeTrack().setTriggerInput(TI::Track1);
+            setFixed(p.track(1).envelopeTrack().sequence(0).envelope(0), indexForMs(1), Zero, indexForMs(1));
+        });
+        int runs = 0;
+        countRuns(rig, 1, runs);
+        int highMs = 0;
+        rig.env(0).trigger();
+        for (int i = 0; i < 300; ++i) {
+            rig.run(1);
+            highMs += rig.gate(0) ? 1 : 0;
+        }
+        CHECK(runs == 1, "one Trigger for two close pulses: %d", runs);
+        int rise = int(EnvelopeTrack::lengthIndexToMs(indexForMs(4)) + 0.5f);
+        CHECK(highMs >= rise + 9 && highMs <= rise + 11, "gate high for Rise + 10 ms: %d ms (Rise %d)", highMs, rise);
+    }
+
+    g_case = "edges: source chosen while its gate is high";
+    {
+        Rig rig([] (Project &p) {
+            makeEnvelopeTracks(p, 2);
+            setFixed(p.track(0).envelopeTrack().sequence(0).envelope(0), indexForMs(100), Zero, indexForMs(100));
+            setFixed(p.track(1).envelopeTrack().sequence(0).envelope(0), indexForMs(5), Zero, indexForMs(5));
+        });
+        int runs = 0;
+        countRuns(rig, 1, runs);
+        rig.env(0).trigger();
+        rig.run(50);
+        rig.track(1).setTriggerInput(TI::Track1); // T1 is mid-Run, Busy gate high
+        rig.run(300);
+        CHECK(runs == 0, "no Trigger from a gate that was already high: %d", runs);
+        rig.env(0).trigger();
+        rig.run(300);
+        CHECK(runs == 1, "the next rising gate triggers: %d", runs);
+    }
+
+    g_case = "edges: CV input chosen while high";
+    {
+        Rig rig([] (Project &p) {
+            makeEnvelopeTracks(p, 1);
+            setFixed(p.track(0).envelopeTrack().sequence(0).envelope(0), indexForMs(5), Zero, indexForMs(5));
+        });
+        int runs = 0;
+        countRuns(rig, 0, runs);
+        rig.setCv(1, 4.f);
+        rig.setCv(2, 4.f);
+        rig.run(20);
+        rig.track(0).setTriggerInput(TI::CvIn2);
+        rig.run(50);
+        CHECK(runs == 0, "CV 2 already high: %d", runs);
+        rig.track(0).setTriggerInput(TI::CvIn3);
+        rig.run(50);
+        CHECK(runs == 0, "switching to CV 3, also high: %d", runs);
+        rig.setCv(2, 0.f);
+        rig.run(20);
+        rig.setCv(2, 4.f);
+        rig.run(50);
+        CHECK(runs == 1, "CV 3 falls and rises: %d", runs);
+    }
+
+    g_case = "edges: source changes mode mid-Run";
+    {
+        Rig rig([] (Project &p) {
+            makeEnvelopeTracks(p, 2);
+            setFixed(p.track(0).envelopeTrack().sequence(0).envelope(0), indexForMs(100), Zero, indexForMs(100));
+            p.track(1).envelopeTrack().setTriggerInput(TI::Track1);
+            setFixed(p.track(1).envelopeTrack().sequence(0).envelope(0), indexForMs(5), Zero, indexForMs(5));
+        });
+        int runs = 0;
+        countRuns(rig, 1, runs);
+        rig.env(0).trigger();
+        rig.run(50);
+        CHECK(runs == 1, "T1 started: T2 triggered once: %d", runs);
+        rig.project().setTrackMode(0, Track::TrackMode::Curve);
+        rig.run(100);
+        rig.project().setTrackMode(0, Track::TrackMode::Envelope);
+        rig.run(100);
+        CHECK(runs == 1, "mode switches of the source give no Trigger: %d", runs);
+        rig.env(0).trigger();
+        rig.run(50);
+        CHECK(runs == 2, "the new Envelope engine triggers T2: %d", runs);
+    }
+
+    g_case = "edges: listener changes mode while the source is high";
+    {
+        Rig rig([] (Project &p) {
+            makeEnvelopeTracks(p, 2);
+            setFixed(p.track(0).envelopeTrack().sequence(0).envelope(0), indexForMs(200), Zero, indexForMs(200));
+        });
+        rig.env(0).trigger();
+        rig.run(20);
+        rig.project().setTrackMode(1, Track::TrackMode::Note);
+        rig.run(20);
+        rig.project().setTrackMode(1, Track::TrackMode::Envelope);
+        rig.track(1).setTriggerInput(TI::Track1);
+        setFixed(rig.envelope(1, 0), indexForMs(5), Zero, indexForMs(5));
+        rig.run(2);
+        uint32_t started = rig.env(1).runsStarted();
+        rig.run(100);
+        CHECK(started == 0 && rig.env(1).runsStarted() == 0, "new listener engine waits for the gate to fall");
+    }
+
+    g_case = "edges: muted Note track with fill";
+    {
+        Rig rig([] (Project &p) {
+            p.setTrackMode(1, Track::TrackMode::Envelope);
+            auto &sequence = p.track(0).noteTrack().sequence(0);
+            sequence.clear();
+            for (int s = 0; s < 16; s += 4) sequence.step(s).setGate(true);
+            p.track(1).envelopeTrack().setTriggerInput(TI::Track1);
+            setFixed(p.track(1).envelopeTrack().sequence(0).envelope(0), indexForMs(10), Zero, indexForMs(10));
+        });
+        rig.project().playState().toggleMuteTrack(0);
+        rig.run(5);
+        int runs = 0;
+        countRuns(rig, 1, runs);
+        rig.engine().clockStart();
+        rig.run(2000 - 50);
+        CHECK(!rig.gateJack(0), "muted Note gate jack low");
+        CHECK(runs == 4, "muted Note track still triggers: %d", runs);
+    }
+
+    g_case = "edges: corrupt bytes";
+    {
+        Rig rig([] (Project &p) { makeEnvelopeTracks(p, 3); });
+        auto &track = rig.track(2); // track index 2: T3
+        for (int byte : { 4, 9, 200, 255 }) {
+            readPatchedTrack(track, ProjectVersion::Version32, 9, uint8_t(byte));
+            CHECK(track.pulseEvents() == bit(Event::End), "v32 pulse byte %d: End (got %d)", byte, track.pulseEvents());
+        }
+        readPatchedTrack(track, ProjectVersion::Latest, 9, 0xff);
+        CHECK(track.pulseEvents() == EnvelopeTrack::AllPulseEvents, "pulse byte 0xff masked: %d", track.pulseEvents());
+        readPatchedTrack(track, ProjectVersion::Latest, 4, uint8_t(int(TI::Track3)));
+        CHECK(track.triggerInput() == TI::None, "a file with T3 listening to itself loads as None: %d", int(track.triggerInput()));
+        readPatchedTrack(track, ProjectVersion::Latest, 4, 200);
+        CHECK(track.triggerInput() < TI::Last, "out-of-range trigger input clamped: %d", int(track.triggerInput()));
+        readPatchedTrack(track, ProjectVersion::Latest, 8, 77);
+        CHECK(int(track.gateMode()) < int(EnvelopeTrack::GateMode::Last), "gate mode clamped");
+    }
+}
+
 // PlayState::SnapshotPatternIndex is private; it is the pattern after the last one
 static constexpr int SnapshotPattern = CONFIG_PATTERN_COUNT;
 
@@ -465,16 +885,17 @@ static void testPatternCopyAndSnapshot() {
     rig.run(1);
     CHECK(rig.env(0).runDeclaredMs() == uint32_t(EnvelopeTrack::lengthIndexToMs(indexForMs(100))), "snapshot plays the copied envelope: %u ms", rig.env(0).runDeclaredMs());
 
-    // the Track page edits the pattern the engine plays, also once a snapshot is active
-    EnvelopeTrackListModel listModel;
+    // the Sequence page edits the pattern the engine plays, also once a snapshot is active
+    EnvelopeSequenceListModel listModel;
     listModel.setTrack(rig.track(0));
     listModel.setProject(rig.project());
-    listModel.edit(1, 1, 1, true); // Rise +1 fine step
-    CHECK(rig.envelope(0, 0, SnapshotPattern).rise().fixedIndex() == indexForMs(100) + 1, "edit goes to the snapshot");
-    CHECK(rig.envelope(0, 0, 0).rise().fixedIndex() == indexForMs(100), "pattern 1 untouched");
+    int count = rig.track(0).sequence(0).envelopeCount();
+    listModel.edit(EnvelopeSequenceListModel::EnvelopeCount, 1, 1, false);
+    CHECK(rig.track(0).sequence(SnapshotPattern).envelopeCount() == count + 1, "edit goes to the snapshot");
+    CHECK(rig.track(0).sequence(0).envelopeCount() == count, "pattern 1 untouched");
     playState.revertSnapshot();
     rig.run(1);
-    CHECK(rig.envelope(0, 0, 0).rise().fixedIndex() == indexForMs(100), "revert leaves pattern 1 as it was");
+    CHECK(rig.track(0).sequence(0).envelopeCount() == count, "revert leaves pattern 1 as it was");
 }
 
 static void testSampledLengthAndTimeScale() {
@@ -542,7 +963,7 @@ static void testSaveLoad() {
         track.setTriggerThreshold(-2340);
         track.setAutoStart(true);
         track.setGateMode(EnvelopeTrack::GateMode::Pulse);
-        track.setPulseEvent(Event::Release);
+        track.setPulseEvents((1 << int(Event::Release)) | (1 << int(Event::Start)));
         track.setTimeScaleIndex(73);
         track.setEventBias(-42);
         for (int pattern = 0; pattern < CONFIG_PATTERN_COUNT; ++pattern) {
@@ -591,7 +1012,7 @@ static void testSaveLoad() {
     CHECK(track.triggerThreshold() == -2340, "threshold");
     CHECK(track.autoStart(), "auto start");
     CHECK(track.gateMode() == EnvelopeTrack::GateMode::Pulse, "gate mode");
-    CHECK(track.pulseEvent() == Event::Release, "pulse event");
+    CHECK(track.pulseEvents() == ((1 << int(Event::Release)) | (1 << int(Event::Start))), "pulse events");
     CHECK(track.timeScaleIndex() == 73, "time scale");
     CHECK(track.eventBias() == -42, "event bias");
     const auto &e = track.sequence(5).envelope(2);
@@ -800,6 +1221,9 @@ int main(int argc, char *argv[]) {
     testThresholdFloor();
     testPatternCopyAndSnapshot();
     testResetWithModeSwitch();
+    testPulseEvents();
+    testTrackGateTrigger();
+    testTriggerEdges();
     testSampledLengthAndTimeScale();
     testMute();
     testRouting();

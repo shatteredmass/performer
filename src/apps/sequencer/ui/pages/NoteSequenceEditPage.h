@@ -38,6 +38,8 @@ private:
     void updateMonitorStep();
     void drawDetail(Canvas &canvas, const NoteSequence::Step &step);
 
+    int _monitorTrackIndex = 0; // the track whose step monitoring this page set
+
     void contextShow();
     void contextAction(int index);
     bool contextActionEnabled(int index) const;

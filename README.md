@@ -18,7 +18,7 @@ Everything else works as in stock firmware, which is documented [here](https://w
 ### Compatibility
 
 - **Older projects** load and play as they did on stock firmware.
-- **Projects saved with this firmware** (project version 34) use the new features, so stock firmware can't read them. Keep a copy of anything you may want to take back to stock firmware.
+- **Projects saved with this firmware** (project version 35) use the new features, so stock firmware can't read them. Keep a copy of anything you may want to take back to stock firmware.
 - **Launchpad** support is unchanged: neither feature has Launchpad controls.
 
 Panel shortcuts below use the labels on the front panel: **Page + step 5** means hold Page and press step button 5.
@@ -30,8 +30,8 @@ An Envelope track plays envelopes on its CV output: each one rises from a low le
 ### Setting one up
 
 1. Open the Layout page (**Page + track 2**) and set a track's mode to **Envelope**.
-2. Open the Track page (**Page + step 3**) to set the envelope's lengths and how it starts.
-3. Choose how it starts: a CV input (**Trigger Input**), or **Auto Start**, which starts it when the project loads and on Reset.
+2. Open the Envelope page (**Page + step 1**) to see the envelope and shape it: lengths, curves, levels, pulses and chaining. Everything about an envelope's shape is set there and nowhere else.
+3. Open the Track page (**Page + step 3**) to choose how it starts: a CV input or another track's gate (**Trigger Input**), or **Auto Start**, which starts it when the project loads and on Reset.
 
 ### How a Run plays
 
@@ -51,7 +51,8 @@ The boundaries between segments are **Events**: **Start** (the Run begins), **Pe
 
 ### Starting a Run
 
-- **Trigger Input:** a CV input (CV In 1–4) starts a Run when it rises above **Threshold** (default +1.00 V). It has to fall 0.1 V below the threshold before it can trigger again.
+- **Trigger Input, CV:** a CV input (CV In 1–4) starts a Run when it rises above **Threshold** (default +1.00 V). It has to fall 0.1 V below the threshold before it can trigger again.
+- **Trigger Input, track gate:** **T1–T8** start a Run when that track's gate goes high. Any track mode works, the source track's mute is ignored, and a track can't pick itself. If the gate is already high when you choose it, it has to fall first.
 - **Auto Start:** starts a Run when the project loads and after each transport Reset.
 - **Another Envelope track's Events,** by chance (see [Chaining](#chaining-envelopes)).
 
@@ -61,7 +62,7 @@ The boundaries between segments are **Events**: **Start** (the Run begins), **Pe
 - **Gate**, chosen by **Gate Mode**:
   - **Busy** (default): high for the whole Run.
   - **Top:** high during the Top segment. With Top set to Off, there's no gate.
-  - **Pulse:** a 10 ms pulse at one Event, chosen by **Pulse Event** (default End).
+  - **Pulse:** a 10 ms pulse at each Event you turn on with steps 5–8 on the Envelope page: any set of Start, Peak, Release and End (default End).
 - **Mute:** a muted Envelope track keeps running. Its gate stays low and its CV holds the low level.
 
 An Envelope track's gate can also advance a Tonnetz walk; see [Advance](#advance-what-makes-a-move).
@@ -86,40 +87,37 @@ Each pattern holds its own set of 1–4 envelopes and a **Play Order**:
 - **Start and Stop** don't affect Envelope tracks.
 - **Reset** stops any Run without firing End. The CV falls to the low level over 10 ms, In Order starts again from the first envelope, and Auto Start (if on) starts a new Run.
 
+### Envelope page (Page + step 1)
+
+Draws the selected envelope: the Rise, Top and Fall segments sized by their lengths, the low and high levels, the four Events, and a dot that follows the Run while that envelope plays.
+
+- **Steps 1–4** select an envelope (green when in use, red while playing, yellow when selected). Hold one and press others to select several: edits then apply to all of them.
+- **Left / Right** select the previous or next envelope.
+- **F1 RISE, F2 TOP, F3 FALL:** press to select the segment, press again to cycle its length, curve (Rise and Fall: Lin, Exp, Log) and source (Fixed, or Sampled from CV In 1–4). Hold the key and turn to edit the length directly (or its Max when Sampled).
+- **F4 LEVEL:** press to cycle Low and High (−5 V to +5 V, high never below low). Hold and turn to move both together.
+- **F5 EVENT:** press to cycle Start, Peak, Release and End. The encoder sets the shown Event's **chance** (0–100% in 6.25% steps). Steps 5–8 turn the pulse on or off for each Event (red marks the shown one), and steps 9–16 toggle the shown Event's **target tracks** T1–T8.
+- **Encoder:** turn to edit the shown value; push and turn, or hold Shift, for fine steps.
+- **Quick edit:** **Page + step 9** sets the envelope count (1–4), **Page + step 10** the Play Order.
+- **Context menu:** **INIT** resets the selected envelopes.
+
+Lengths move in steps of about 8% per encoder click, or about 1.5% fine. A Sampled length is read from its CV input when the segment begins: −5 V gives the minimum, +5 V the maximum. It's drawn at its minimum and marked with "~".
+
+### Sequence page (Page + step 2)
+
+The pattern's **Envelopes** (how many, 1–4) and **Play Order**. The context menu has the usual **INIT** and **DUPL**.
+
 ### Track page settings (Page + step 3)
 
 | Row | Range | Default | What it does |
 | --- | --- | --- | --- |
-| Envelope | 1 to the envelope count | 1 | Which of the current pattern's envelopes the next three rows edit |
-| Rise | 1 ms to 1 h | 1.00 s | Rise length |
-| Top | Off, 1 ms to 1 h | Off | Top length |
-| Fall | 1 ms to 1 h | 1.00 s | Fall length |
-| Trigger Input | None, CV In 1–4 | None | CV input that starts a Run |
-| Threshold | −4.80 V to +5.00 V | +1.00 V | Trigger level, with 0.1 V of hysteresis |
+| Trigger Input | None, CV In 1–4, T1–T8 | None | What starts a Run: a CV input or another track's gate |
+| Threshold | −4.80 V to +5.00 V | +1.00 V | Trigger level, with 0.1 V of hysteresis. Shown only when Trigger Input is a CV input |
 | Auto Start | Off, On | Off | Start a Run on project load and after Reset |
 | Gate Mode | Busy, Top, Pulse | Busy | What the gate output shows |
-| Pulse Event | Start, Peak, Release, End | End | The Event that sends the pulse in Pulse mode |
 | Time Scale | ×0.10 to ×10.00 | ×1.00 | Multiplies every length on the track. Routable |
 | Event Bias | −100% to +100% | 0% | Added to every chance on the track. Routable |
 
-- **Editing lengths:** lengths move in steps of about 8% per encoder click, or about 1.5% with Shift held. Rise, Top and Fall show "Sampled" when that length comes from a CV input.
 - **Routing:** Time Scale and Event Bias are routing targets, so a CV or MIDI source can control them from the Routing page (**Page + track 3**).
-
-### Not on the panel yet
-
-The engine stores and plays these settings, but there are no panel controls for them yet. New envelopes use the defaults shown; the settings can currently only be changed through the Python test bindings.
-
-| Setting | Range | Default |
-| --- | --- | --- |
-| Envelope count per pattern | 1–4 | 1 |
-| Play Order | In Order, Random | In Order |
-| Low and high levels | −5 V to +5 V (high never below low) | 0 V and +5 V |
-| Rise and Fall curve | Lin, Exp, Log | Lin |
-| Chance per Event | 0–100% in 6.25% steps | 0% |
-| Targets per Event | any tracks | none |
-| Sampled lengths | from CV In 1–4: −5 V gives the minimum, +5 V the maximum, read when the segment begins | off (fixed length) |
-
-Until these have panel controls, a panel-made Envelope track plays one envelope per pattern, from 0 V to +5 V with straight lines, and doesn't chain.
 
 ## Tonnetz mode
 

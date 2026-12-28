@@ -106,11 +106,15 @@ bool MidiCvTrackEngine::activity() const {
 }
 
 bool MidiCvTrackEngine::gateOutput(int index) const {
+    return !mute() && voiceGate(index);
+}
+
+bool MidiCvTrackEngine::voiceGate(int index) const {
     int voiceIndex = _voiceByOutput[index % _midiCvTrack.voices()];
     if (voiceIndex != -1) {
         const auto &voice = _voices[voiceIndex];
         uint32_t delay = _midiCvTrack.retrigger() ? RetriggerDelay : 0;
-        return !mute() && voice.isActive() && (voice.ticks - os::ticks()) >= delay;
+        return voice.isActive() && (voice.ticks - os::ticks()) >= delay;
     }
     return false;
 }

@@ -27,6 +27,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 //----------------------------------------
@@ -172,11 +173,11 @@ static void makeEnvelopeTracks(Project &project, int count) {
 // Project save/load in memory
 //----------------------------------------
 
-static std::vector<uint8_t> writeProject(const Project &project) {
+static std::vector<uint8_t> writeProject(const Project &project, uint32_t version = ProjectVersion::Latest) {
     std::vector<uint8_t> data;
     VersionedSerializedWriter writer(
         [&data] (const void *p, size_t len) { auto b = static_cast<const uint8_t *>(p); data.insert(data.end(), b, b + len); },
-        ProjectVersion::Latest
+        version
     );
     project.write(writer);
     return data;

@@ -1190,7 +1190,7 @@ static void testTriggerEnvelopePulse() {
         auto &et = p.track(0).envelopeTrack();
         et.setTriggerInput(EnvelopeTrack::TriggerInput::CvIn1);
         et.setGateMode(EnvelopeTrack::GateMode::Pulse);
-        et.setPulseEvent(EnvelopeTrack::Event::Start);
+        et.setPulseEvents(1 << int(EnvelopeTrack::Event::Start));
         auto &s = noteSequence(p, 1);
         s.setMode(NoteSequence::Mode::Tonnetz);
         setDirections(s, "++++");

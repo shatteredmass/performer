@@ -85,9 +85,9 @@ public:
 
     virtual bool activity() const = 0;
     virtual bool gateOutput(int index) const = 0;
-    // the first gate as if the track were not muted: what a Tonnetz walk advanced by
-    // this track listens to, so muting a clock track does not stop the walk it drives
-    virtual bool unmutedGate() const { return gateOutput(0); }
+    // the first gate as if the track were not muted: what an Envelope Track's Trigger Input and a
+    // Tonnetz walk advanced by this track listen to, so muting a clock track does not stop them
+    virtual bool unmutedGate() const = 0;
     virtual float cvOutput(int index) const = 0;
 
     virtual float sequenceProgress() const { return -1.f; }
