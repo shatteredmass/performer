@@ -242,8 +242,8 @@ void EnvelopeTrack::read(VersionedSerializedReader &reader) {
     reader.read(_autoStart);
     reader.read(_gateMode);
     reader.read(_pulseEvents);
-    if (reader.dataVersion() < ProjectVersion::Version33) {
-        // one Pulse Event (an Event index) before Version33
+    if (reader.dataVersion() < ProjectVersion::Version35) {
+        // one Pulse Event (an Event index) before Version35
         _pulseEvents = _pulseEvents < EventCount ? (1 << _pulseEvents) : (1 << int(Event::End));
     }
     reader.read(_timeScale.base);

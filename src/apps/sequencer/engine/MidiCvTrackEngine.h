@@ -25,7 +25,7 @@ public:
     virtual bool receiveMidi(MidiPort port, const MidiMessage &message) override;
 
     virtual bool activity() const override;
-    virtual bool gateSignal() const override { return voiceGate(0); }
+    virtual bool unmutedGate() const override { return voiceGate(0); }
     virtual bool gateOutput(int index) const override;
     virtual float cvOutput(int index) const override;
 

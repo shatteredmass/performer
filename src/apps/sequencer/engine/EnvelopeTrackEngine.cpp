@@ -84,10 +84,10 @@ void EnvelopeTrackEngine::changePattern() {
 }
 
 bool EnvelopeTrackEngine::gateOutput(int index) const {
-    return !mute() && gateSignal();
+    return !mute() && unmutedGate();
 }
 
-bool EnvelopeTrackEngine::gateSignal() const {
+bool EnvelopeTrackEngine::unmutedGate() const {
     switch (_envelopeTrack.gateMode()) {
     case EnvelopeTrack::GateMode::Busy:
         return _runActive;
@@ -173,7 +173,7 @@ void EnvelopeTrackEngine::updateTriggerInput(uint32_t now) {
     if (sourceTrack >= 0) {
         // another track's gate, as if patched into a CV input: trigger on its rising edge.
         // A gate that is already high when the source is chosen must fall first.
-        bool gate = _engine.trackEngine(sourceTrack).gateSignal();
+        bool gate = _engine.trackEngine(sourceTrack).unmutedGate();
         if (changed) {
             _triggerArmed = !gate;
         } else if (_triggerArmed && gate) {

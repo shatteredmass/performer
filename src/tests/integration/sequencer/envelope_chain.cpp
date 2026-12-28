@@ -490,17 +490,22 @@ static void testPulseEvents() {
     CHECK(printed(three) == "S-RE", "%s", printed(three).c_str());
     CHECK(printed(EnvelopeTrack::AllPulseEvents) == "All", "%s", printed(EnvelopeTrack::AllPulseEvents).c_str());
 
-    g_case = "pulse events from version 32";
-    // version 32 stored one Pulse Event as its index: the same byte, read as a set from 33 on
-    Rig rig([] (Project &p) { makeEnvelopeTracks(p, 1); });
-    for (int e = 0; e < EnvelopeTrack::EventCount; ++e) {
-        rig.track(0).setPulseEvents(uint8_t(e)); // the raw byte a version 32 file would hold for Event e
-        auto data = writeProject(rig.project(), ProjectVersion::Version32);
-        rig.engine().suspend();
-        bool ok = readProject(rig.project(), data);
-        rig.engine().resume();
-        CHECK(ok, "read failed");
-        CHECK(rig.track(0).pulseEvents() == (1 << e), "Event %d read as set %d", e, rig.track(0).pulseEvents());
+    g_case = "pulse events from versions 32-34";
+    // versions 32-34 stored one Pulse Event as its index: the same byte, read as a set from 35 on
+    // (33 and 34 are the Tonnetz versions on master, before the set). Every track is an Envelope
+    // track: the file holds the current layout under an older version, and 33/34 changed only Note
+    // sequences, so none may be written.
+    Rig rig([] (Project &p) { makeEnvelopeTracks(p, CONFIG_TRACK_COUNT); });
+    for (uint32_t version : { uint32_t(ProjectVersion::Version32), uint32_t(ProjectVersion::Version33), uint32_t(ProjectVersion::Version34) }) {
+        for (int e = 0; e < EnvelopeTrack::EventCount; ++e) {
+            rig.track(0).setPulseEvents(uint8_t(e)); // the raw byte such a file would hold for Event e
+            auto data = writeProject(rig.project(), version);
+            rig.engine().suspend();
+            bool ok = readProject(rig.project(), data);
+            rig.engine().resume();
+            CHECK(ok, "read failed");
+            CHECK(rig.track(0).pulseEvents() == (1 << e), "version %u Event %d read as set %d", unsigned(version), e, rig.track(0).pulseEvents());
+        }
     }
 }
 

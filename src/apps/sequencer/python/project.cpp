@@ -560,6 +560,17 @@ void register_project(py::module &m) {
         .def_property("runMode", &NoteSequence::runMode, routableSetter(&NoteSequence::setRunMode))
         .def_property("firstStep", &NoteSequence::firstStep, routableSetter(&NoteSequence::setFirstStep))
         .def_property("lastStep", &NoteSequence::lastStep, routableSetter(&NoteSequence::setLastStep))
+        .def_property("mode", &NoteSequence::mode, &NoteSequence::setMode)
+        .def_property("tonnetzGrid", &NoteSequence::tonnetzGrid, &NoteSequence::setTonnetzGrid)
+        .def_property("tonnetzStartChord", &NoteSequence::tonnetzStartChord, &NoteSequence::setTonnetzStartChord)
+        .def_property("tonnetzDirectionSource", &NoteSequence::tonnetzDirectionSource, &NoteSequence::setTonnetzDirectionSource)
+        .def_property("tonnetzDistance", &NoteSequence::tonnetzDistance, &NoteSequence::setTonnetzDistance)
+        .def_property("tonnetzCvRead", &NoteSequence::tonnetzCvRead, &NoteSequence::setTonnetzCvRead)
+        .def_property("tonnetzZeroZone", &NoteSequence::tonnetzZeroZone, &NoteSequence::setTonnetzZeroZone)
+        .def_property("tonnetzHomeOctave", &NoteSequence::tonnetzHomeOctave, &NoteSequence::setTonnetzHomeOctave)
+        .def_property("tonnetzRangeDown", &NoteSequence::tonnetzRangeDown, &NoteSequence::setTonnetzRangeDown)
+        .def_property("tonnetzRangeUp", &NoteSequence::tonnetzRangeUp, &NoteSequence::setTonnetzRangeUp)
+        .def_property("tonnetzAdvance", &NoteSequence::tonnetzAdvance, &NoteSequence::setTonnetzAdvance)
         .def_property_readonly("steps", [] (NoteSequence &noteSequence) {
             py::list result;
             for (int i = 0; i < CONFIG_STEP_COUNT; ++i) {
@@ -587,8 +598,56 @@ void register_project(py::module &m) {
         .value("NoteVariationRange", NoteSequence::Layer::NoteVariationRange)
         .value("NoteVariationProbability", NoteSequence::Layer::NoteVariationProbability)
         .value("Condition", NoteSequence::Layer::Condition)
+        .value("TonnetzDirection", NoteSequence::Layer::TonnetzDirection)
         .export_values()
     ;
+
+    py::enum_<NoteSequence::Mode>(noteSequence, "Mode")
+        .value("Normal", NoteSequence::Mode::Normal)
+        .value("Tonnetz", NoteSequence::Mode::Tonnetz)
+        .export_values()
+    ;
+
+    py::enum_<Tonnetz::Grid>(noteSequence, "TonnetzGrid")
+        .value("Chromatic", Tonnetz::Grid::Chromatic)
+        .value("Major", Tonnetz::Grid::Major)
+        .value("Minor", Tonnetz::Grid::Minor)
+        .value("Dorian", Tonnetz::Grid::Dorian)
+        .value("Phrygian", Tonnetz::Grid::Phrygian)
+    ;
+
+    py::enum_<Tonnetz::StartChord>(noteSequence, "TonnetzStartChord")
+        .value("Major", Tonnetz::StartChord::Major)
+        .value("Minor", Tonnetz::StartChord::Minor)
+    ;
+
+    py::enum_<NoteSequence::TonnetzDirectionSource> tonnetzDirectionSource(noteSequence, "TonnetzDirectionSource");
+    tonnetzDirectionSource.value("Steps", NoteSequence::TonnetzDirectionSource::Steps);
+    tonnetzDirectionSource.value("Random", NoteSequence::TonnetzDirectionSource::Random);
+    for (int i = 0; i < 4; ++i) {
+        static const char *names[] = { "CvIn1", "CvIn2", "CvIn3", "CvIn4" };
+        tonnetzDirectionSource.value(names[i], NoteSequence::TonnetzDirectionSource(int(NoteSequence::TonnetzDirectionSource::CvIn1) + i));
+    }
+    for (int i = 0; i < 8; ++i) {
+        static const char *names[] = { "CvOut1", "CvOut2", "CvOut3", "CvOut4", "CvOut5", "CvOut6", "CvOut7", "CvOut8" };
+        tonnetzDirectionSource.value(names[i], NoteSequence::TonnetzDirectionSource(int(NoteSequence::TonnetzDirectionSource::CvOut1) + i));
+    }
+
+    py::enum_<NoteSequence::TonnetzCvRead>(noteSequence, "TonnetzCvRead")
+        .value("Level", NoteSequence::TonnetzCvRead::Level)
+        .value("Slope", NoteSequence::TonnetzCvRead::Slope)
+    ;
+
+    py::enum_<NoteSequence::TonnetzAdvance> tonnetzAdvance(noteSequence, "TonnetzAdvance");
+    tonnetzAdvance.value("Sequence", NoteSequence::TonnetzAdvance::Sequence);
+    for (int i = 0; i < 4; ++i) {
+        static const char *names[] = { "CvIn1", "CvIn2", "CvIn3", "CvIn4" };
+        tonnetzAdvance.value(names[i], NoteSequence::TonnetzAdvance(int(NoteSequence::TonnetzAdvance::CvIn1) + i));
+    }
+    for (int i = 0; i < 8; ++i) {
+        static const char *names[] = { "Track1", "Track2", "Track3", "Track4", "Track5", "Track6", "Track7", "Track8" };
+        tonnetzAdvance.value(names[i], NoteSequence::TonnetzAdvance(int(NoteSequence::TonnetzAdvance::Track1) + i));
+    }
 
     py::class_<NoteSequence::Step> noteSequenceStep(noteSequence, "Step");
     noteSequenceStep
@@ -605,6 +664,7 @@ void register_project(py::module &m) {
         .def_property("noteVariationRange", &NoteSequence::Step::noteVariationRange, &NoteSequence::Step::setNoteVariationRange)
         .def_property("noteVariationProbability", &NoteSequence::Step::noteVariationProbability, &NoteSequence::Step::setNoteVariationProbability)
         .def_property("condition", &NoteSequence::Step::condition, &NoteSequence::Step::setCondition)
+        .def_property("tonnetzDirection", &NoteSequence::Step::tonnetzDirectionValue, &NoteSequence::Step::setTonnetzDirectionValue)
         .def("clear", &NoteSequence::Step::clear)
     ;
 

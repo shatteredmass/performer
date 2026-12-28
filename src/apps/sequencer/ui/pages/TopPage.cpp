@@ -189,6 +189,9 @@ void TopPage::setMode(Mode mode) {
     case Mode::Monitor:
         setMainPage(pages.monitor);
         break;
+    case Mode::Tonnetz:
+        setMainPage(pages.tonnetz);
+        break;
     case Mode::System:
         if (mode != _lastMode) {
             // the mode becomes System only once confirmed: until then a track selected meanwhile still

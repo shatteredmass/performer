@@ -84,6 +84,7 @@ set(sources
     ui/pages/ListPage.cpp
     ui/pages/MidiOutputPage.cpp
     ui/pages/MonitorPage.cpp
+    ui/pages/TonnetzPage.cpp
     ui/pages/NoteSequenceEditPage.cpp
     ui/pages/NoteSequencePage.cpp
     ui/pages/OverviewPage.cpp

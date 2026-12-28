@@ -28,8 +28,8 @@ public:
     virtual const TrackLinkData *linkData() const override { return &_linkData; }
 
     virtual bool activity() const override { return _activity; }
-    virtual bool gateSignal() const override { return _activity; }
     virtual bool gateOutput(int index) const override { return _gateOutput; }
+    virtual bool unmutedGate() const override { return _activity; }
     virtual float cvOutput(int index) const override { return _cvOutput; }
     virtual float sequenceProgress() const override {
         return _currentStep < 0 ? 0.f : float(_currentStep - _sequence->firstStep()) / (_sequence->lastStep() - _sequence->firstStep());

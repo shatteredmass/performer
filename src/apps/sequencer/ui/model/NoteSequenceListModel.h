@@ -5,6 +5,7 @@
 #include "RoutableListModel.h"
 
 #include "model/NoteSequence.h"
+#include "model/Project.h"
 #include "model/Scale.h"
 
 class NoteSequenceListModel : public RoutableListModel {
@@ -17,6 +18,17 @@ public:
         ResetMeasure,
         Scale,
         RootNote,
+        Mode,
+        TonnetzGrid,
+        TonnetzStartChord,
+        TonnetzHome,
+        TonnetzRangeDown,
+        TonnetzRangeUp,
+        TonnetzAdvance,
+        TonnetzDirection,
+        TonnetzDistance,
+        TonnetzCvRead,
+        TonnetzZeroZone,
         Last
     };
 
@@ -27,8 +39,23 @@ public:
         _sequence = sequence;
     }
 
+    // for the project root note, which the Tonnetz Home row shows when Root Note is Default
+    void setProject(const Project *project) {
+        _project = project;
+    }
+
+    // Rows up to Mode are always shown; the Tonnetz rows below it only in
+    // Tonnetz mode, and only those that apply to its settings. Rows before
+    // Mode map one to one to items, so quick edit can use items as rows.
     virtual int rows() const override {
-        return _sequence ? Last : 0;
+        if (!_sequence) {
+            return 0;
+        }
+        int count = 0;
+        for (uint32_t mask = visibleMask(); mask; mask &= mask - 1) {
+            ++count;
+        }
+        return count;
     }
 
     virtual int columns() const override {
@@ -36,35 +63,85 @@ public:
     }
 
     virtual void cell(int row, int column, StringBuilder &str) const override {
+        Item item = itemForRow(row);
+        if (item == Last) {
+            return;
+        }
         if (column == 0) {
-            formatName(Item(row), str);
+            formatName(item, str);
         } else if (column == 1) {
-            formatValue(Item(row), str);
+            formatValue(item, str);
         }
     }
 
     virtual void edit(int row, int column, int value, bool shift) override {
-        if (column == 1) {
-            editValue(Item(row), value, shift);
+        Item item = itemForRow(row);
+        if (column == 1 && item != Last) {
+            editValue(item, value, shift);
         }
     }
 
     virtual int indexedCount(int row) const override {
-        return indexedCountValue(Item(row));
+        Item item = itemForRow(row);
+        return item == Last ? -1 : indexedCountValue(item);
     }
 
     virtual int indexed(int row) const override {
-        return indexedValue(Item(row));
+        Item item = itemForRow(row);
+        return item == Last ? -1 : indexedValue(item);
     }
 
     virtual void setIndexed(int row, int index) override {
-        if (index >= 0 && index < indexedCount(row)) {
-            setIndexedValue(Item(row), index);
+        Item item = itemForRow(row);
+        if (item != Last && index >= 0 && index < indexedCount(row)) {
+            setIndexedValue(item, index);
         }
     }
 
+    // one bit per item that has a row
+    uint32_t visibleMask() const {
+        if (!_sequence) {
+            return 0;
+        }
+        uint32_t mask = (1u << (Mode + 1)) - 1;
+        if (_sequence->isTonnetz()) {
+            mask |= (1u << TonnetzGrid) | (1u << TonnetzHome) | (1u << TonnetzRangeDown) | (1u << TonnetzRangeUp) |
+                    (1u << TonnetzAdvance) | (1u << TonnetzDirection);
+            if (_sequence->tonnetzGrid() == Tonnetz::Grid::Chromatic) {
+                mask |= 1u << TonnetzStartChord;
+            }
+            auto source = _sequence->tonnetzDirectionSource();
+            if (source == NoteSequence::TonnetzDirectionSource::Random) {
+                mask |= 1u << TonnetzDistance;
+            } else if (source != NoteSequence::TonnetzDirectionSource::Steps) {
+                mask |= 1u << TonnetzCvRead;
+                if (_sequence->tonnetzCvRead() == NoteSequence::TonnetzCvRead::Level) {
+                    mask |= 1u << TonnetzZeroZone;
+                }
+            }
+        }
+        return mask;
+    }
+
+    bool isVisible(Item item) const {
+        return item >= 0 && item < Last && (visibleMask() & (1u << item));
+    }
+
+    Item itemForRow(int row) const {
+        if (row < 0) {
+            return Last;
+        }
+        uint32_t mask = visibleMask();
+        for (int item = 0; item < Last; ++item) {
+            if ((mask & (1u << item)) && row-- == 0) {
+                return Item(item);
+            }
+        }
+        return Last;
+    }
+
     virtual Routing::Target routingTarget(int row) const override {
-        switch (Item(row)) {
+        switch (itemForRow(row)) {
         case Divisor:
             return Routing::Target::Divisor;
         case FirstStep:
@@ -92,6 +169,17 @@ private:
         case ResetMeasure:      return "Reset Measure";
         case Scale:             return "Scale";
         case RootNote:          return "Root Note";
+        case Mode:              return "Mode";
+        case TonnetzGrid:       return "Grid";
+        case TonnetzStartChord: return "Start Chord";
+        case TonnetzHome:       return "Home";
+        case TonnetzRangeDown:  return "Range Down";
+        case TonnetzRangeUp:    return "Range Up";
+        case TonnetzAdvance:    return "Advance";
+        case TonnetzDirection:  return "Direction";
+        case TonnetzDistance:   return "Distance";
+        case TonnetzCvRead:     return "CV Read";
+        case TonnetzZeroZone:   return "Zero Zone";
         case Last:              break;
         }
         return nullptr;
@@ -124,6 +212,39 @@ private:
         case RootNote:
             _sequence->printRootNote(str);
             break;
+        case Mode:
+            _sequence->printMode(str);
+            break;
+        case TonnetzGrid:
+            _sequence->printTonnetzGrid(str);
+            break;
+        case TonnetzStartChord:
+            _sequence->printTonnetzStartChord(str);
+            break;
+        case TonnetzHome:
+            _sequence->printTonnetzHome(str, _project ? _project->rootNote() : 0);
+            break;
+        case TonnetzRangeDown:
+            _sequence->printTonnetzRangeDown(str);
+            break;
+        case TonnetzRangeUp:
+            _sequence->printTonnetzRangeUp(str);
+            break;
+        case TonnetzAdvance:
+            _sequence->printTonnetzAdvance(str);
+            break;
+        case TonnetzDirection:
+            _sequence->printTonnetzDirectionSource(str);
+            break;
+        case TonnetzDistance:
+            _sequence->printTonnetzDistance(str);
+            break;
+        case TonnetzCvRead:
+            _sequence->printTonnetzCvRead(str);
+            break;
+        case TonnetzZeroZone:
+            _sequence->printTonnetzZeroZone(str);
+            break;
         case Last:
             break;
         }
@@ -152,6 +273,39 @@ private:
         case RootNote:
             _sequence->editRootNote(value, shift);
             break;
+        case Mode:
+            _sequence->editMode(value, shift);
+            break;
+        case TonnetzGrid:
+            _sequence->editTonnetzGrid(value, shift);
+            break;
+        case TonnetzStartChord:
+            _sequence->editTonnetzStartChord(value, shift);
+            break;
+        case TonnetzHome:
+            _sequence->editTonnetzHomeOctave(value, shift);
+            break;
+        case TonnetzRangeDown:
+            _sequence->editTonnetzRangeDown(value, shift);
+            break;
+        case TonnetzRangeUp:
+            _sequence->editTonnetzRangeUp(value, shift);
+            break;
+        case TonnetzAdvance:
+            _sequence->editTonnetzAdvance(value, shift);
+            break;
+        case TonnetzDirection:
+            _sequence->editTonnetzDirectionSource(value, shift);
+            break;
+        case TonnetzDistance:
+            _sequence->editTonnetzDistance(value, shift);
+            break;
+        case TonnetzCvRead:
+            _sequence->editTonnetzCvRead(value, shift);
+            break;
+        case TonnetzZeroZone:
+            _sequence->editTonnetzZeroZone(value, shift);
+            break;
         case Last:
             break;
         }
@@ -171,7 +325,13 @@ private:
             return Scale::Count + 1;
         case RootNote:
             return 12 + 1;
-        case Last:
+        case Mode:
+            return int(NoteSequence::Mode::Last);
+        case TonnetzGrid:
+            return int(Tonnetz::Grid::Last);
+        case TonnetzStartChord:
+            return int(Tonnetz::StartChord::Last);
+        default:
             break;
         }
         return -1;
@@ -193,7 +353,13 @@ private:
             return _sequence->indexedScale();
         case RootNote:
             return _sequence->indexedRootNote();
-        case Last:
+        case Mode:
+            return int(_sequence->mode());
+        case TonnetzGrid:
+            return int(_sequence->tonnetzGrid());
+        case TonnetzStartChord:
+            return int(_sequence->tonnetzStartChord());
+        default:
             break;
         }
         return -1;
@@ -215,10 +381,17 @@ private:
             return _sequence->setIndexedScale(index);
         case RootNote:
             return _sequence->setIndexedRootNote(index);
-        case Last:
+        case Mode:
+            return _sequence->setMode(NoteSequence::Mode(index));
+        case TonnetzGrid:
+            return _sequence->setTonnetzGrid(Tonnetz::Grid(index));
+        case TonnetzStartChord:
+            return _sequence->setTonnetzStartChord(Tonnetz::StartChord(index));
+        default:
             break;
         }
     }
 
     NoteSequence *_sequence;
+    const Project *_project = nullptr;
 };

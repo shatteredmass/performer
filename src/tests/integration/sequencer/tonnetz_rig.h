@@ -1,0 +1,124 @@
+#pragma once
+
+// Shared helpers for the Tonnetz simulator tests, on top of the headless
+// device rig from the Envelope Track tests.
+
+#include "envelope_rig.h"
+
+#include "engine/NoteTrackEngine.h"
+#include "model/Tonnetz.h"
+
+#include <cmath>
+#include <string>
+#include <vector>
+
+typedef Tonnetz::Direction Dir;
+typedef Tonnetz::Grid Grid;
+typedef Tonnetz::StartChord StartChord;
+
+static constexpr int StepMs = 125;  // a 16th at 120 BPM, the default divisor
+
+static NoteSequence &noteSequence(Project &project, int track = 0, int pattern = 0) {
+    return project.track(track).noteTrack().sequence(pattern);
+}
+
+static NoteTrackEngine &noteEngine(Rig &rig, int track = 0) {
+    return rig.engine().trackEngine(track).as<NoteTrackEngine>();
+}
+
+static Dir dirFromChar(char c) {
+    return c == '+' ? Dir::Plus : c == '-' ? Dir::Minus : Dir::Back;
+}
+
+// Fills directions from a string of '+', '-' and '0', starting at step 0.
+static void setDirections(NoteSequence &sequence, const char *dirs) {
+    for (int i = 0; dirs[i] && i < CONFIG_STEP_COUNT; ++i) {
+        sequence.step(i).setTonnetzDirection(dirFromChar(dirs[i]));
+    }
+}
+
+static void setAllGates(NoteSequence &sequence, bool gate = true) {
+    for (int i = 0; i < CONFIG_STEP_COUNT; ++i) {
+        sequence.step(i).setGate(gate);
+    }
+}
+
+static int semitonesFromVolts(float volts) {
+    return int(std::lround(volts * 12.f));
+}
+
+// Moved notes, in semitones from 0 V, of a fresh walk making the given moves.
+static std::vector<int> referenceWalk(Grid grid, StartChord start, const std::vector<Dir> &dirs, Tonnetz::Offset offset = { 0, 0 }) {
+    Tonnetz t;
+    t.reset(grid, start);
+    std::vector<int> notes;
+    for (auto d : dirs) {
+        t.move(d, offset);
+        notes.push_back(t.outputSemitones(t.movedRole(), offset));
+    }
+    return notes;
+}
+
+static std::vector<Dir> repeatDirs(const char *dirs, int count) {
+    std::vector<Dir> result;
+    int n = int(std::strlen(dirs));
+    for (int i = 0; i < count; ++i) {
+        result.push_back(dirFromChar(dirs[i % n]));
+    }
+    return result;
+}
+
+static std::string notesToString(const std::vector<int> &notes, size_t max = 24) {
+    std::string s;
+    for (size_t i = 0; i < notes.size() && i < max; ++i) {
+        s += std::to_string(notes[i]);
+        s += i + 1 < notes.size() ? " " : "";
+    }
+    if (notes.size() > max) {
+        s += " ...";
+    }
+    return s;
+}
+
+// Watches a note track's gate and CV after every engine pass.
+struct Watch {
+    int track = 0;
+    bool lastGate = false;
+    float lastCv = 0.f;
+    std::vector<int> notes;         // CV in semitones at each gate rise
+    std::vector<uint32_t> times;    // time of each gate rise
+    std::vector<float> cvs;         // CV in volts at each gate rise
+    int cvChangesWithoutRise = 0;   // CV changes on a pass with no gate rise
+
+    void pass(Rig &rig) {
+        auto &e = noteEngine(rig, track);
+        bool gate = e.gateOutput(0);
+        float cv = e.cvOutput(0);
+        bool rise = gate && !lastGate;
+        if (rise) {
+            notes.push_back(semitonesFromVolts(cv));
+            cvs.push_back(cv);
+            times.push_back(rig.now());
+        } else if (cv != lastCv) {
+            ++cvChangesWithoutRise;
+        }
+        lastGate = gate;
+        lastCv = cv;
+    }
+
+    void clear() {
+        notes.clear();
+        times.clear();
+        cvs.clear();
+        cvChangesWithoutRise = 0;
+    }
+};
+
+// Checks that observed notes start with the expected ones.
+#define CHECK_NOTES(_observed_, _expected_) do { \
+    const auto &obs_ = (_observed_); \
+    const auto &exp_ = (_expected_); \
+    bool ok_ = obs_.size() >= exp_.size(); \
+    for (size_t i_ = 0; ok_ && i_ < exp_.size(); ++i_) { ok_ = obs_[i_] == exp_[i_]; } \
+    CHECK(ok_, "notes\n      got      %s\n      expected %s", notesToString(obs_).c_str(), notesToString(exp_).c_str()); \
+} while (0)

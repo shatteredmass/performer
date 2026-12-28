@@ -17,9 +17,10 @@ add_subdirectory(libs/rtmidi)
 # platform
 
 set(platform_dependencies "" PARENT_SCOPE)
-# -fno-strict-aliasing: the model's BitField unions (NoteSequence, CurveSequence steps) rely on type
-# punning; newer host GCCs (16) drop some of their writes at -O2 without it. The stm32 toolchain is unaffected.
-set(platform_compiler_flags "-fPIC -Wno-unknown-pragmas -Wno-unknown-attributes -fno-strict-aliasing ${SDL_FLAGS}" PARENT_SCOPE)
+# The model packs fields with unions of BitField members and a raw word. Newer GCC (16 at -O2)
+# loses BitField stores under strict aliasing: NoteSequence::Step::clear() then left gate
+# probability at 0. The ARM toolchain compiles it correctly; the simulator opts out.
+set(platform_compiler_flags "-fPIC -fno-strict-aliasing -Wno-unknown-pragmas -Wno-unknown-attributes ${SDL_FLAGS}" PARENT_SCOPE)
 set(platform_linker_flags "" PARENT_SCOPE)
 
 set(platform_sources

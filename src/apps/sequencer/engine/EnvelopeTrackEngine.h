@@ -24,7 +24,7 @@ public:
 
     virtual bool activity() const override { return _runActive; }
     virtual bool gateOutput(int index) const override;
-    virtual bool gateSignal() const override;
+    virtual bool unmutedGate() const override;
     virtual float cvOutput(int index) const override;
 
     // Starts a Run if the track is idle. Ignored during a Run (not queued). Call it from the engine

@@ -31,9 +31,9 @@ public:
     virtual const TrackLinkData *linkData() const override { return &_linkData; }
 
     virtual bool activity() const override { return _activity; }
-    virtual bool gateSignal() const override { return _activity; }
     virtual bool gateOutput(int index) const override { return _gateOutput; }
-    virtual float cvOutput(int index) const override { return _cvOutput; }
+    virtual bool unmutedGate() const override { return _activity; }
+    virtual float cvOutput(int index) const override;
     virtual float sequenceProgress() const override {
         return _currentStep < 0 ? 0.f : float(_currentStep - _sequence->firstStep()) / (_sequence->lastStep() - _sequence->firstStep());
     }
@@ -46,10 +46,39 @@ public:
 
     void setMonitorStep(int index);
 
+    // Transport Reset (not Play) and project load: a walk advanced by triggers
+    // returns to the start only here and on a pattern change.
+    void resetTransport();
+
+    // Tonnetz walk of the active sequence. Only meaningful while the active
+    // sequence is in Tonnetz mode.
+    const Tonnetz &tonnetz() const { return _tonnetz; }
+    // Counts every move asked for, refused ones included.
+    uint32_t tonnetzMoveCount() const { return _tonnetzMoveCount; }
+    // Counts every return to the start chord.
+    uint32_t tonnetzRestartCount() const { return _tonnetzRestartCount; }
+    // Root, octave and transpose of the active sequence, for Tonnetz::outputSemitones().
+    Tonnetz::Offset tonnetzOffset() const;
+
 private:
     void triggerStep(uint32_t tick, uint32_t divisor);
     void recordStep(uint32_t tick, uint32_t divisor);
     int noteFromMidiNote(uint8_t midiNote) const;
+
+    // Tonnetz
+    void tonnetzRestart();
+    void tonnetzSync();
+    float tonnetzVolts(int role) const;
+    void tonnetzMove(Tonnetz::Direction direction);
+    // the moves one gate or trigger makes: up to TonnetzDistanceMax
+    int tonnetzPlan(Tonnetz::Direction stepDirection, Tonnetz::Direction *plan);
+    void tonnetzApply(const Tonnetz::Direction *plan, int count);
+    Tonnetz::Direction tonnetzCvDirection();
+    bool tonnetzTriggered() const;
+    bool tonnetzAdvanceLevel() const;
+    void tonnetzUpdateTrigger();
+    void tonnetzAssignExtras();
+    int tonnetzOwnJack() const;
 
     bool fill() const {
         return (_noteTrack.fillMuted() || !TrackEngine::mute()) ? TrackEngine::fill() : false;
@@ -59,7 +88,7 @@ private:
 
     TrackLinkData _linkData;
 
-    NoteSequence *_sequence;
+    NoteSequence *_sequence = nullptr;
     const NoteSequence *_fillSequence;
 
     uint32_t _freeRelativeTick;
@@ -79,6 +108,27 @@ private:
     float _cvOutputTarget;
     bool _slideActive;
 
+    Tonnetz _tonnetz;
+    uint32_t _tonnetzMoveCount = 0;
+    uint32_t _tonnetzRestartCount = 0;
+    Tonnetz::StartChord _tonnetzStartChord = Tonnetz::StartChord::Major;
+    bool _tonnetzActive = false;
+    // trigger advance: the source level, whether this track's gate follows it,
+    // and the step pointer used by Direction = Steps
+    bool _tonnetzAdvanceHigh = false;
+    bool _tonnetzGateLatched = false;   // high from a trigger that moved until the source falls
+    NoteSequence::TonnetzAdvance _tonnetzAdvanceSource = NoteSequence::TonnetzAdvance::Sequence;
+    bool _tonnetzGateFollows = false;
+    SequenceState _tonnetzStepState;
+    // CV Read = Slope: the reading and direction at the previous gate
+    float _tonnetzPrevCv = 0.f;
+    Tonnetz::Direction _tonnetzPrevSlope = Tonnetz::Direction::Plus;
+    // the other two notes for extra CV jacks, in semitones from 0 V: as assigned to the
+    // latest queued note, and as being output
+    int8_t _tonnetzExtraNext[2] = { NoExtra, NoExtra };
+    int8_t _tonnetzExtraOut[2] = { 0, 0 };
+    static constexpr int8_t NoExtra = -128;
+
     struct Gate {
         uint32_t tick;
         bool gate;
@@ -96,6 +146,7 @@ private:
         uint32_t tick;
         float cv;
         bool slide;
+        int8_t extra[2];    // Tonnetz: the other two notes, in semitones (in the padding)
     };
 
     struct CvCompare {

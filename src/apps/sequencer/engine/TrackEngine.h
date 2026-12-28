@@ -19,6 +19,7 @@ struct TrackLinkData {
     uint32_t divisor;
     uint32_t relativeTick;
     SequenceState *sequenceState;
+    bool reset; // the leader went back to its start on this tick (reset measure)
 };
 
 #if CONFIG_ENABLE_SANITIZE
@@ -84,8 +85,9 @@ public:
 
     virtual bool activity() const = 0;
     virtual bool gateOutput(int index) const = 0;
-    // the first gate as it would be unmuted; an Envelope Track's Trigger Input can listen to it
-    virtual bool gateSignal() const = 0;
+    // the first gate as if the track were not muted: what an Envelope Track's Trigger Input and a
+    // Tonnetz walk advanced by this track listen to, so muting a clock track does not stop them
+    virtual bool unmutedGate() const = 0;
     virtual float cvOutput(int index) const = 0;
 
     virtual float sequenceProgress() const { return -1.f; }
