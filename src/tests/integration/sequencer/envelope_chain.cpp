@@ -476,20 +476,6 @@ static void testPulseEvents() {
     // Top of 0: Peak and Release are one instant, one pulse
     CHECK(pulsesPerRun(EnvelopeTrack::AllPulseEvents, true) == 3, "all, Top 0: %d pulses", pulsesPerRun(EnvelopeTrack::AllPulseEvents, true));
 
-    g_case = "pulse events print";
-    EnvelopeTrack track;
-    auto printed = [&] (uint8_t events) {
-        track.setPulseEvents(events);
-        FixedStringBuilder<16> str;
-        track.printPulseEvents(str);
-        return std::string(str);
-    };
-    CHECK(printed(0) == "None", "%s", printed(0).c_str());
-    CHECK(printed(bit(Event::Peak)) == "Peak", "%s", printed(bit(Event::Peak)).c_str());
-    CHECK(printed(bit(Event::Peak) | bit(Event::End)) == "Peak+End", "%s", printed(bit(Event::Peak) | bit(Event::End)).c_str());
-    CHECK(printed(three) == "S-RE", "%s", printed(three).c_str());
-    CHECK(printed(EnvelopeTrack::AllPulseEvents) == "All", "%s", printed(EnvelopeTrack::AllPulseEvents).c_str());
-
     g_case = "pulse events from versions 32-34";
     // versions 32-34 stored one Pulse Event as its index: the same byte, read as a set from 35 on
     // (33 and 34 are the Tonnetz versions on master, before the set). Every track is an Envelope
@@ -899,16 +885,17 @@ static void testPatternCopyAndSnapshot() {
     rig.run(1);
     CHECK(rig.env(0).runDeclaredMs() == uint32_t(EnvelopeTrack::lengthIndexToMs(indexForMs(100))), "snapshot plays the copied envelope: %u ms", rig.env(0).runDeclaredMs());
 
-    // the Track page edits the pattern the engine plays, also once a snapshot is active
+    // the Sequence page edits the pattern the engine plays, also once a snapshot is active
     EnvelopeSequenceListModel listModel;
     listModel.setTrack(rig.track(0));
     listModel.setProject(rig.project());
-    listModel.edit(EnvelopeSequenceListModel::RiseLength, 1, 1, true); // Rise +1 fine step
-    CHECK(rig.envelope(0, 0, SnapshotPattern).rise().fixedIndex() == indexForMs(100) + 1, "edit goes to the snapshot");
-    CHECK(rig.envelope(0, 0, 0).rise().fixedIndex() == indexForMs(100), "pattern 1 untouched");
+    int count = rig.track(0).sequence(0).envelopeCount();
+    listModel.edit(EnvelopeSequenceListModel::EnvelopeCount, 1, 1, false);
+    CHECK(rig.track(0).sequence(SnapshotPattern).envelopeCount() == count + 1, "edit goes to the snapshot");
+    CHECK(rig.track(0).sequence(0).envelopeCount() == count, "pattern 1 untouched");
     playState.revertSnapshot();
     rig.run(1);
-    CHECK(rig.envelope(0, 0, 0).rise().fixedIndex() == indexForMs(100), "revert leaves pattern 1 as it was");
+    CHECK(rig.track(0).sequence(0).envelopeCount() == count, "revert leaves pattern 1 as it was");
 }
 
 static void testSampledLengthAndTimeScale() {

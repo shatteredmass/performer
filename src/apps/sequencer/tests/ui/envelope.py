@@ -217,7 +217,7 @@ class EnvelopeUiTest(tf.UiTest):
 
     def test_mode_switch_and_track_switch_on_page(self):
         self.steps()
-        # on the unit, modes change on the Layout page (a mode change on a STEPS page trips the
+        # on the unit, modes change on the Layout page (a mode change on the Envelope page trips the
         # stock Note page, whose engine isn't swapped yet)
         self.c.selectPage("layout").wait(50)
         self.p.setTrackMode(0, TrackMode.Note)
@@ -230,7 +230,7 @@ class EnvelopeUiTest(tf.UiTest):
         self.c.rotateEncoder(1).press("f5").press("step5")
         self.c.press("track1").wait(50)
         self.c.press("f5").press("step5").wait(50)
-        self.assertTrue(self.track().pulseEvents & 1, "back on the Envelope STEPS page")
+        self.assertTrue(self.track().pulseEvents & 1, "back on the Envelope page")
 
     def test_pattern_switch(self):
         self.steps()
@@ -268,6 +268,15 @@ class EnvelopeUiTest(tf.UiTest):
         self.assertIn(int(TI.Track1), seen)
         self.assertIn(int(TI.Track8), seen)
         self.assertEqual(seen[-1], int(TI.Track8), "ends at T8")
+        # Threshold shows only for a CV input: with T8 the second row is Auto Start
+        self.c.rotateEncoder(1).encoder().rotateEncoder(1).encoder()
+        self.assertTrue(t.autoStart, "no Threshold row for a track gate")
+        t.autoStart = False
+        t.triggerInput = TI.CvIn1
+        threshold = t.triggerThreshold
+        self.c.encoder().rotateEncoder(1).encoder()
+        self.assertNotEqual(t.triggerThreshold, threshold, "Threshold row for a CV input")
+        self.assertFalse(t.autoStart)
 
     def test_midi_cv_source(self):
         # T3 a MIDI/CV track, T1 listens to its gate: each MIDI note starts a Run, mute or not
@@ -323,8 +332,8 @@ class EnvelopeUiTest(tf.UiTest):
     def test_system_dialog_then_track_switch(self):
         # from a UI fuzz seed: PAGE + T8 shows the System dialog; a pattern change while it is up
         # (song mode, MIDI program change, Launchpad) made TopPage re-apply its mode, already set
-        # to System, so NO no longer brought the STEPS mode back and a later track button left the
-        # Envelope STEPS page up for a Note track
+        # to System, so NO no longer brought the Envelope page back and a later track button left the
+        # Envelope page up for a Note track
         self.c.selectPage("layout").wait(20)
         self.p.setTrackMode(1, TrackMode.Note)
         self.c.wait(50)

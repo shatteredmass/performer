@@ -172,32 +172,6 @@ void EnvelopeTrack::Sequence::read(VersionedSerializedReader &reader) {
 // EnvelopeTrack
 //----------------------------------------
 
-void EnvelopeTrack::printPulseEvents(StringBuilder &str) const {
-    static const char *shortNames[EventCount] = { "Start", "Peak", "Rel", "End" };
-    static const char initials[EventCount] = { 'S', 'P', 'R', 'E' };
-    int count = 0;
-    for (int i = 0; i < EventCount; ++i) {
-        count += (_pulseEvents >> i) & 1;
-    }
-    if (count == 0) {
-        str("None");
-    } else if (count == EventCount) {
-        str("All");
-    } else if (count <= 2) {
-        bool first = true;
-        for (int i = 0; i < EventCount; ++i) {
-            if (_pulseEvents & (1 << i)) {
-                str(first ? "%s" : "+%s", count == 1 ? eventName(Event(i)) : shortNames[i]);
-                first = false;
-            }
-        }
-    } else {
-        for (int i = 0; i < EventCount; ++i) {
-            str("%c", (_pulseEvents & (1 << i)) ? initials[i] : '-');
-        }
-    }
-}
-
 void EnvelopeTrack::writeRouted(Routing::Target target, int intValue, float floatValue) {
     switch (target) {
     case Routing::Target::TimeScale:

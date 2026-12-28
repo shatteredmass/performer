@@ -400,14 +400,6 @@ public:
     bool pulseOn(Event event) const { return _pulseEvents & (1 << int(event)); }
     void togglePulse(Event event) { setPulseEvents(_pulseEvents ^ (1 << int(event))); }
 
-    // the encoder steps through all 16 sets
-    void editPulseEvents(int value, bool shift) {
-        setPulseEvents(clamp(int(_pulseEvents) + value, 0, int(AllPulseEvents)));
-    }
-
-    // "None", "All", one name ("Peak"), two names ("Peak+End"), or initials ("SP-E")
-    void printPulseEvents(StringBuilder &str) const;
-
     // timeScale: index 0..100 on a log scale, 0 = x0.1, 50 = x1, 100 = x10
 
     int timeScaleIndex() const { return _timeScale.get(isRouted(Routing::Target::TimeScale)); }

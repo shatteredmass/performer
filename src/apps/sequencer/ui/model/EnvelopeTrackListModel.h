@@ -6,7 +6,9 @@
 
 #include "model/EnvelopeTrack.h"
 
-// Per-track settings of an Envelope Track (SPEC.md 3.3), shown on the Track page.
+// Per-track settings of an Envelope Track, shown on the Track page: what starts a Run and what
+// the track outputs. Threshold shows only while a CV input is the Trigger Input. Pulse At is set on
+// the Envelope page, next to the Events it marks.
 class EnvelopeTrackListModel : public RoutableListModel {
 public:
     void setTrack(EnvelopeTrack &track) {
@@ -14,7 +16,7 @@ public:
     }
 
     virtual int rows() const override {
-        return Last;
+        return showThreshold() ? Last : Last - 1;
     }
 
     virtual int columns() const override {
@@ -23,20 +25,20 @@ public:
 
     virtual void cell(int row, int column, StringBuilder &str) const override {
         if (column == 0) {
-            formatName(Item(row), str);
+            str(itemName(itemForRow(row)));
         } else if (column == 1) {
-            formatValue(Item(row), str);
+            formatValue(itemForRow(row), str);
         }
     }
 
     virtual void edit(int row, int column, int value, bool shift) override {
         if (column == 1) {
-            editValue(Item(row), value, shift);
+            editValue(itemForRow(row), value, shift);
         }
     }
 
     virtual Routing::Target routingTarget(int row) const override {
-        switch (Item(row)) {
+        switch (itemForRow(row)) {
         case TimeScale:
             return Routing::Target::TimeScale;
         case EventBias:
@@ -52,7 +54,6 @@ private:
         TriggerThreshold,
         AutoStart,
         GateMode,
-        PulseEvents,
         TimeScale,
         EventBias,
         Last
@@ -64,7 +65,6 @@ private:
         case TriggerThreshold:  return "Threshold";
         case AutoStart:         return "Auto Start";
         case GateMode:          return "Gate Mode";
-        case PulseEvents:       return "Pulse At";
         case TimeScale:         return "Time Scale";
         case EventBias:         return "Event Bias";
         case Last:              break;
@@ -72,8 +72,16 @@ private:
         return nullptr;
     }
 
-    void formatName(Item item, StringBuilder &str) const {
-        str(itemName(item));
+    bool showThreshold() const {
+        return _track->triggerInput() >= EnvelopeTrack::TriggerInput::CvIn1 && _track->triggerSourceTrack() < 0;
+    }
+
+    // rows skip Threshold while it is hidden
+    Item itemForRow(int row) const {
+        if (!showThreshold() && row >= TriggerThreshold) {
+            ++row;
+        }
+        return Item(row);
     }
 
     void formatValue(Item item, StringBuilder &str) const {
@@ -82,20 +90,13 @@ private:
             _track->printTriggerInput(str);
             break;
         case TriggerThreshold:
-            if (_track->triggerSourceTrack() >= 0) {
-                str("-"); // a track gate needs no threshold
-            } else {
-                _track->printTriggerThreshold(str);
-            }
+            _track->printTriggerThreshold(str);
             break;
         case AutoStart:
             _track->printAutoStart(str);
             break;
         case GateMode:
             _track->printGateMode(str);
-            break;
-        case PulseEvents:
-            _track->printPulseEvents(str);
             break;
         case TimeScale:
             _track->printTimeScale(str);
@@ -121,9 +122,6 @@ private:
             break;
         case GateMode:
             _track->editGateMode(value, shift);
-            break;
-        case PulseEvents:
-            _track->editPulseEvents(value, shift);
             break;
         case TimeScale:
             _track->editTimeScale(value, shift);

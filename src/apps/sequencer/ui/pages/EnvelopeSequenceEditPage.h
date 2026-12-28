@@ -4,8 +4,8 @@
 
 #include "ui/model/EnvelopeSequenceListModel.h"
 
-// Envelope STEPS page (SPEC.md 6.1): draws the selected Envelope and edits it with the step
-// buttons (which Envelope), the function keys (which setting) and the encoder.
+// Envelope page (Page + step 1): draws the selected Envelope and is the one place its shape is
+// edited, with the step buttons (which Envelope), the function keys (which setting) and the encoder.
 class EnvelopeSequenceEditPage : public BasePage {
 public:
     EnvelopeSequenceEditPage(PageManager &manager, PageContext &context);
@@ -21,7 +21,7 @@ public:
     virtual void keyPress(KeyPressEvent &event) override;
     virtual void encoder(EncoderEvent &event) override;
 
-    // Layers: what the encoder edits. Each function key has a group of them (SPEC.md 6.1).
+    // Layers: what the encoder edits. Each function key has a group of them.
     enum class Layer : uint8_t {
         Rise, RiseCurve, RiseSource,
         Top, TopSource,
@@ -37,7 +37,7 @@ public:
 private:
     typedef EnvelopeTrack::Envelope Envelope;
     typedef EnvelopeTrack::Event Event;
-    typedef EnvelopeSequenceListModel::Item Item;
+    typedef EnvelopeTrack::Segment Segment;
 
     enum Function { RiseKey, TopKey, FallKey, LevelKey, EventKey, FunctionCount };
 
@@ -57,6 +57,9 @@ private:
     int playingEnvelope() const;
 
     void editSelected(int value, bool fine);
+    void editLayer(Envelope &envelope, int value, bool fine) const;
+    static void editLength(Segment &segment, int index, int value, bool fine, bool max);
+    static void shiftLevels(Envelope &envelope, int mv);
     void toggleTarget(int trackIndex);
 
     void drawEnvelope(Canvas &canvas, const Envelope &envelope, bool inUse);
@@ -78,5 +81,5 @@ private:
     bool _cycleOnRelease = false;
     bool _turnedWhileHeld = false;
 
-    EnvelopeSequenceListModel _listModel;
+    EnvelopeSequenceListModel _listModel; // quick edit of the Envelope count and Play Order
 };

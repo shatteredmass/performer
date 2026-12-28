@@ -18,15 +18,11 @@ static const ContextMenuModel::Item contextMenuItems[] = {
 
 static const char *functionNames[] = { "RISE", "TOP", "FALL", "LEVEL", "EVENT" };
 
-static const EnvelopeSequenceListModel::Item quickEditItems[8] = {
-    EnvelopeSequenceListModel::Item::EnvelopeCount,
-    EnvelopeSequenceListModel::Item::PlayOrder,
-    EnvelopeSequenceListModel::Item::Last,
-    EnvelopeSequenceListModel::Item::Last,
-    EnvelopeSequenceListModel::Item::Last,
-    EnvelopeSequenceListModel::Item::Last,
-    EnvelopeSequenceListModel::Item::Last,
-    EnvelopeSequenceListModel::Item::Last
+// quick edit (Page + steps 9-16): rows of the Sequence page, -1 for none
+static const int quickEditRows[8] = {
+    EnvelopeSequenceListModel::EnvelopeCount,
+    EnvelopeSequenceListModel::PlayOrder,
+    -1, -1, -1, -1, -1, -1
 };
 
 // drawing area (the header and footer take 9 rows each)
@@ -224,50 +220,84 @@ void EnvelopeSequenceEditPage::selectEnvelope(int index, bool add) {
 }
 
 void EnvelopeSequenceEditPage::editSelected(int value, bool fine) {
-    _listModel.setTrack(track());
-    _listModel.setProject(_project);
-
     for (int i = 0; i < EnvelopeTrack::MaxEnvelopes; ++i) {
         if (!(_selected & (1 << i))) {
             continue;
         }
         auto &envelope = sequence().envelope(i);
-
-        // hold a Segment key and turn: its length, or its Max when Sampled
         if (_heldFunction >= RiseKey && _heldFunction <= FallKey) {
-            int segment = _heldFunction; // RiseKey, TopKey, FallKey match Envelope::Rise, Top, Fall
-            Item item = envelope.segment(segment).isSampled() ?
-                EnvelopeSequenceListModel::maxItem(segment) : EnvelopeSequenceListModel::lengthItem(segment);
-            _listModel.editValue(item, i, value, fine);
-            continue;
+            // hold a Segment key and turn: its length, or its Max when Sampled
+            editLength(envelope.segment(_heldFunction), _heldFunction, value, fine, true);
+        } else if (_heldFunction == LevelKey) {
+            // hold LEVEL and turn: Low and High together
+            shiftLevels(envelope, value * (fine ? 10 : 100));
+        } else {
+            editLayer(envelope, value, fine);
         }
-        // hold LEVEL and turn: Low and High together
-        if (_heldFunction == LevelKey) {
-            EnvelopeSequenceListModel::shiftLevels(envelope, value * (fine ? 10 : 100));
-            continue;
-        }
+    }
+}
 
-        Item item = Item::Last;
-        switch (_layer) {
-        case Layer::Rise:       item = Item::RiseLength; break;
-        case Layer::RiseCurve:  item = Item::RiseCurve; break;
-        case Layer::RiseSource: item = Item::RiseSource; break;
-        case Layer::Top:        item = Item::TopLength; break;
-        case Layer::TopSource:  item = Item::TopSource; break;
-        case Layer::Fall:       item = Item::FallLength; break;
-        case Layer::FallCurve:  item = Item::FallCurve; break;
-        case Layer::FallSource: item = Item::FallSource; break;
-        case Layer::Low:        item = Item::LevelLow; break;
-        case Layer::High:       item = Item::LevelHigh; break;
-        case Layer::Start:
-        case Layer::Peak:
-        case Layer::Release:
-        case Layer::End:        item = EnvelopeSequenceListModel::chanceItem(eventOf(_layer)); break;
-        case Layer::Last:       break;
-        }
-        if (item != Item::Last) {
-            _listModel.editValue(item, i, value, fine);
-        }
+void EnvelopeSequenceEditPage::editLayer(Envelope &envelope, int value, bool fine) const {
+    int segment = functionOf(_layer); // RiseKey, TopKey, FallKey match Envelope::Rise, Top, Fall
+    switch (_layer) {
+    case Layer::Rise:
+    case Layer::Top:
+    case Layer::Fall:
+        editLength(envelope.segment(segment), segment, value, fine, false);
+        break;
+    case Layer::RiseSource:
+    case Layer::TopSource:
+    case Layer::FallSource: {
+        auto &s = envelope.segment(segment);
+        s.setSource(s.source() + value);
+        break;
+    }
+    case Layer::RiseCurve:
+        envelope.setRiseResponse(ModelUtils::adjustedEnum(envelope.riseResponse(), value));
+        break;
+    case Layer::FallCurve:
+        envelope.setFallResponse(ModelUtils::adjustedEnum(envelope.fallResponse(), value));
+        break;
+    case Layer::Low:
+        envelope.setLevelLow(envelope.levelLow() + value * (fine ? 10 : 100));
+        break;
+    case Layer::High:
+        envelope.setLevelHigh(envelope.levelHigh() + value * (fine ? 10 : 100));
+        break;
+    case Layer::Start:
+    case Layer::Peak:
+    case Layer::Release:
+    case Layer::End:
+        envelope.setChance(eventOf(_layer), envelope.chance(eventOf(_layer)) + value);
+        break;
+    case Layer::Last:
+        break;
+    }
+}
+
+// A Segment's Fixed length, or when Sampled its Min (or its Max with max). Only Top can be 0 (Off).
+void EnvelopeSequenceEditPage::editLength(Segment &segment, int index, int value, bool fine, bool max) {
+    int step = value * (fine ? 1 : 5);
+    if (!segment.isSampled()) {
+        segment.editFixedLength(value, fine, index == Envelope::Top);
+    } else if (max) {
+        segment.setMaxIndex(segment.maxIndex() + step);
+    } else {
+        segment.setMinIndex(segment.minIndex() + step);
+    }
+}
+
+// Moves Low and High together by mv, keeping the range inside -5..+5 V.
+void EnvelopeSequenceEditPage::shiftLevels(Envelope &envelope, int mv) {
+    int low = envelope.levelLow();
+    int high = envelope.levelHigh();
+    int delta = clamp(mv, -5000 - low, 5000 - high);
+    if (delta > 0) {
+        envelope.setLevelHigh(high + delta);
+        envelope.setLevelLow(low + delta);
+    } else {
+        envelope.setLevelLow(low + delta);
+        envelope.setLevelHigh(high + delta);
     }
 }
 
@@ -303,7 +333,7 @@ int EnvelopeSequenceEditPage::playingEnvelope() const {
 
 void EnvelopeSequenceEditPage::draw(Canvas &canvas) {
     WindowPainter::clear(canvas);
-    WindowPainter::drawHeader(canvas, _model, _engine, "STEPS");
+    WindowPainter::drawHeader(canvas, _model, _engine, "ENVELOPE");
     WindowPainter::drawActiveFunction(canvas, layerName(_layer));
     WindowPainter::drawFooter(canvas, functionNames, pageKeyState(), int(functionOf(_layer)));
 
@@ -508,10 +538,13 @@ void EnvelopeSequenceEditPage::drawPanel(Canvas &canvas, const Envelope &envelop
     } else {
         Event event = eventOf(_layer);
         str("%s ", layerName(_layer));
-        EnvelopeSequenceListModel::printChance(str, envelope.chance(event));
+        str("%.1f%%", envelope.chance(event) * 100.f / EnvelopeTrack::ChanceMax);
         line(0, true, str);
         str.reset();
-        EnvelopeSequenceListModel::printTargets(str, envelope.targets(event));
+        // "1-3----8": the track number where it is a Target, '-' where not
+        for (int t = 0; t < CONFIG_TRACK_COUNT; ++t) {
+            str("%c", (envelope.targets(event) & (1 << t)) ? char('1' + t) : '-');
+        }
         line(1, envelope.targets(event) != 0, str);
         str.reset();
         str("PULSE %s", track().pulseOn(event) ? "ON" : "OFF");
@@ -579,7 +612,7 @@ void EnvelopeSequenceEditPage::updateLeds(Leds &leds) {
         for (int i = 0; i < 8; ++i) {
             int index = MatrixMap::fromStep(i + 8);
             leds.unmask(index);
-            leds.set(index, false, quickEditItems[i] != EnvelopeSequenceListModel::Item::Last);
+            leds.set(index, false, quickEditRows[i] >= 0);
             leds.mask(index);
         }
     }
@@ -620,7 +653,7 @@ void EnvelopeSequenceEditPage::initEnvelopes() {
 void EnvelopeSequenceEditPage::quickEdit(int index) {
     _listModel.setTrack(track());
     _listModel.setProject(_project);
-    if (quickEditItems[index] != EnvelopeSequenceListModel::Item::Last) {
-        _manager.pages().quickEdit.show(_listModel, int(quickEditItems[index]));
+    if (quickEditRows[index] >= 0) {
+        _manager.pages().quickEdit.show(_listModel, quickEditRows[index]);
     }
 }
