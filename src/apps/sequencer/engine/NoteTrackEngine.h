@@ -6,6 +6,9 @@
 #include "Groove.h"
 #include "RecordHistory.h"
 #include "StepRecorder.h"
+#include "TonnetzPreview.h"
+
+#include "model/TonnetzTrail.h"
 
 class NoteTrackEngine : public TrackEngine {
 public:
@@ -59,6 +62,12 @@ public:
     uint32_t tonnetzRestartCount() const { return _tonnetzRestartCount; }
     // Root, octave and transpose of the active sequence, for Tonnetz::outputSemitones().
     Tonnetz::Offset tonnetzOffset() const;
+    // The spots played before the current one, cleared on every return to the start chord.
+    const TonnetzTrail &tonnetzTrail() const { return _tonnetzTrail; }
+    // The Walk View's picture of the walk: Live (step -1) shows the walk now and the Next Notes
+    // of the next step that moves; a step shows the walk as it will be when that step next plays.
+    // Stopped, a walk advanced by gates starts from the start chord, as Play will.
+    TonnetzPreview::Result tonnetzPreview(int step = -1) const;
 
 private:
     void triggerStep(uint32_t tick, uint32_t divisor);
@@ -69,11 +78,15 @@ private:
     void tonnetzRestart();
     void tonnetzSync();
     float tonnetzVolts(int role) const;
-    void tonnetzMove(Tonnetz::Direction direction);
     // the moves one gate or trigger makes: up to TonnetzDistanceMax
     int tonnetzPlan(Tonnetz::Direction stepDirection, Tonnetz::Direction *plan);
     void tonnetzApply(const Tonnetz::Direction *plan, int count);
+    // reads a CV direction source and, for Slope, keeps the reading for the next gate
     Tonnetz::Direction tonnetzCvDirection();
+    // the direction a CV direction source gives now, without keeping the reading
+    Tonnetz::Direction tonnetzCvDirectionNow() const;
+    Tonnetz::Direction tonnetzCvDirectionFrom(float prevCv, Tonnetz::Direction prevSlope) const;
+    float tonnetzCvVolts() const;
     bool tonnetzTriggered() const;
     bool tonnetzAdvanceLevel() const;
     void tonnetzUpdateTrigger();
@@ -109,6 +122,7 @@ private:
     bool _slideActive;
 
     Tonnetz _tonnetz;
+    TonnetzTrail _tonnetzTrail;
     uint32_t _tonnetzMoveCount = 0;
     uint32_t _tonnetzRestartCount = 0;
     Tonnetz::StartChord _tonnetzStartChord = Tonnetz::StartChord::Major;

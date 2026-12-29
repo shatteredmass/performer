@@ -106,11 +106,14 @@ void SequenceState::advanceAligned(int absoluteStep, Types::RunMode runMode, int
         _iteration = absoluteStep / (2 * stepCount);
         absoluteStep %= (2 * stepCount);
         _step = (absoluteStep < stepCount) ? (firstStep + absoluteStep) : (lastStep - (absoluteStep - stepCount));
+        // the direction advanceFree() would have here, so a copy of this state carries on correctly
+        _direction = absoluteStep < stepCount ? 1 : -1;
         break;
     case Types::RunMode::PingPong:
         _iteration = absoluteStep / (2 * stepCount - 2);
         absoluteStep %= (2 * stepCount - 2);
         _step = (absoluteStep < stepCount) ? (firstStep + absoluteStep) : (lastStep - (absoluteStep - stepCount) - 1);
+        _direction = absoluteStep < stepCount ? 1 : -1;
         break;
     case Types::RunMode::Random:
         _step = firstStep + rng.nextRange(stepCount);

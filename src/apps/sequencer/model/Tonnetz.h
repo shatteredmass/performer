@@ -251,6 +251,9 @@ public:
     int32_t i() const { return _i; }
     int32_t k() const { return _k; }
 
+    // Grid position of the spot holding the note that changed in the last move: the note played.
+    void movedPosition(int32_t &i, int32_t &k) const { rolePosition(_moved, i, k); }
+
     // Grid position of the spot that holds a role.
     void rolePosition(int role, int32_t &i, int32_t &k) const {
         i = _i;
