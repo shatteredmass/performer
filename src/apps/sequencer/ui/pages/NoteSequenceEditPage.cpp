@@ -4,6 +4,7 @@
 
 #include "ui/LedPainter.h"
 #include "ui/painters/SequencePainter.h"
+#include "ui/painters/TonnetzPainter.h"
 #include "ui/painters/WindowPainter.h"
 
 #include "model/Scale.h"
@@ -70,6 +71,7 @@ void NoteSequenceEditPage::enter() {
     updateMonitorStep();
 
     _showDetail = false;
+    _walkTrackIndex = -1;
 }
 
 void NoteSequenceEditPage::exit() {
@@ -83,6 +85,11 @@ void NoteSequenceEditPage::exit() {
 }
 
 void NoteSequenceEditPage::draw(Canvas &canvas) {
+    if (layer() == Layer::TonnetzDirection) {
+        drawTonnetzDirection(canvas);
+        return;
+    }
+
     WindowPainter::clear(canvas);
     WindowPainter::drawHeader(canvas, _model, _engine, "STEPS");
     WindowPainter::drawActiveFunction(canvas, NoteSequence::layerName(layer()));
@@ -238,13 +245,7 @@ void NoteSequenceEditPage::draw(Canvas &canvas) {
             canvas.drawText(x + (stepWidth - canvas.textWidth(str) + 1) / 2, y + 27, str);
             break;
         }
-        case Layer::TonnetzDirection: {
-            int value = step.tonnetzDirectionValue();
-            canvas.setColor(value == 0 ? 0x7 : 0xf);
-            const char *str = tonnetzDirectionSymbol(value);
-            canvas.drawText(x + (stepWidth - canvas.textWidth(str) + 1) / 2, y + 24, str);
-            break;
-        }
+        case Layer::TonnetzDirection:   // drawn by drawTonnetzDirection()
         case Layer::Last:
             break;
         }
@@ -264,6 +265,110 @@ void NoteSequenceEditPage::draw(Canvas &canvas) {
     if (_showDetail) {
         drawDetail(canvas, sequence.step(_stepSelection.first()));
     }
+}
+
+// Screen areas on the Direction layer: steps in columns 0 to 127, a divider at 128, and the Walk
+// View in columns 130 to 255, rows 10 to 53.
+static constexpr int WalkX = 130;
+static constexpr int WalkY = 10;
+static constexpr int WalkWidth = 126;
+static constexpr int WalkHeight = 44;
+
+void NoteSequenceEditPage::drawTonnetzDirection(Canvas &canvas) {
+    const auto &trackEngine = _engine.selectedTrackEngine().as<NoteTrackEngine>();
+    const auto &sequence = _project.selectedNoteSequence();
+    int currentStep = trackEngine.isActiveSequence(sequence) ? trackEngine.currentStep() : -1;
+
+    // the Preview takes the place of the detail pop-up, as on the Gate layer
+    _showDetail = false;
+
+    WindowPainter::clear(canvas);
+    drawTonnetzWalk(canvas, trackEngine, sequence);
+
+    // the grid may run under the header, the footer and the steps: clear them before drawing on top
+    canvas.setBlendMode(BlendMode::Set);
+    canvas.setColor(0);
+    canvas.fillRect(0, 0, Width, WalkY);
+    canvas.fillRect(0, WalkY + WalkHeight, Width, Height - WalkY - WalkHeight);
+    canvas.fillRect(0, WalkY, WalkX, WalkHeight);
+
+    WindowPainter::drawHeader(canvas, _model, _engine, "STEPS");
+    WindowPainter::drawActiveFunction(canvas, NoteSequence::layerName(layer()));
+    WindowPainter::drawFooter(canvas, tonnetzFunctionNames, pageKeyState(), activeFunctionKey());
+
+    drawTonnetzSteps(canvas, sequence, currentStep);
+    canvas.setColor(0x3);
+    canvas.vline(128, WalkY, WalkHeight);
+}
+
+// Two rows of eight, laid out like the step buttons: the stock gate box with the direction inside.
+void NoteSequenceEditPage::drawTonnetzSteps(Canvas &canvas, const NoteSequence &sequence, int currentStep) {
+    // directions from Random or CV leave the steps' directions unused: show them dim
+    bool used = sequence.tonnetzDirectionSource() == NoteSequence::TonnetzDirectionSource::Steps;
+
+    canvas.setFont(Font::Tiny);
+    canvas.setBlendMode(BlendMode::Set);
+    for (int i = 0; i < StepCount; ++i) {
+        int stepIndex = stepOffset() + i;
+        const auto &step = sequence.step(stepIndex);
+        bool inLoop = stepIndex >= sequence.firstStep() && stepIndex <= sequence.lastStep();
+        int x = (i % 8) * 16;
+        int y = i < 8 ? 12 : 33;
+
+        FixedStringBuilder<8> number("%d", stepIndex + 1);
+        canvas.setColor(_stepSelection[stepIndex] ? 0xf : inLoop ? 0x7 : 0x3);
+        canvas.drawText(x + (16 - canvas.textWidth(number) + 1) / 2, y + 4, number);
+
+        canvas.setColor(stepIndex == currentStep ? 0xf : inLoop ? 0x7 : 0x3);
+        canvas.drawRect(x + 2, y + 6, 12, 12);
+
+        const char *symbol = tonnetzDirectionSymbol(step.tonnetzDirectionValue());
+        int symbolX = x + 2 + (12 - canvas.textWidth(symbol) + 1) / 2;
+        int symbolY = y + 6 + 8;
+        if (step.gate()) {
+            canvas.setColor(inLoop ? 0xf : 0x5);
+            canvas.fillRect(x + 4, y + 8, 8, 8);
+            if (used) {
+                // dark, cut out of the fill
+                canvas.setBlendMode(BlendMode::Sub);
+                canvas.setColor(0xf);
+            } else {
+                canvas.setColor(0x7);
+            }
+        } else {
+            canvas.setColor(used && inLoop ? 0x7 : 0x3);
+        }
+        canvas.drawText(symbolX, symbolY, symbol);
+        canvas.setBlendMode(BlendMode::Set);
+    }
+}
+
+// Live while no step is selected; holding a step (or keeping a Shift selection) previews the first.
+void NoteSequenceEditPage::drawTonnetzWalk(Canvas &canvas, const NoteTrackEngine &trackEngine, const NoteSequence &sequence) {
+    int target = _stepSelection.any() ? _stepSelection.first() : -1;
+
+    bool fresh = _walkTrackIndex != _project.selectedTrackIndex() || _walkSequence != &sequence ||
+        _walkRestartCount != trackEngine.tonnetzRestartCount() || _walkTarget != target;
+    if (fresh) {
+        _walkTrackIndex = _project.selectedTrackIndex();
+        _walkSequence = &sequence;
+        _walkRestartCount = trackEngine.tonnetzRestartCount();
+        _walkTarget = target;
+        _walkCamera.reset();
+    }
+
+    auto view = trackEngine.tonnetzPreview(sequence, target);
+
+    FixedStringBuilder<16> caption;
+    if (target >= 0) {
+        caption("S%d", target + 1);
+        if (view.status == TonnetzPreview::Status::NoGate) {
+            caption(" NO GATE");
+        } else {
+            caption(tonnetzDirectionSymbol(sequence.step(target).tonnetzDirectionValue()));
+        }
+    }
+    TonnetzPainter::drawWalk(canvas, WalkX, WalkY, WalkWidth, WalkHeight, view, _walkCamera, target >= 0 ? (const char *)caption : nullptr);
 }
 
 void NoteSequenceEditPage::updateLeds(Leds &leds) {
@@ -719,12 +824,7 @@ void NoteSequenceEditPage::drawDetail(Canvas &canvas, const NoteSequence::Step &
         canvas.setFont(Font::Small);
         canvas.drawTextCentered(64 + 32, 16, 96, 32, str);
         break;
-    case Layer::TonnetzDirection:
-        str.reset();
-        str(tonnetzDirectionSymbol(step.tonnetzDirectionValue()));
-        canvas.setFont(Font::Small);
-        canvas.drawTextCentered(64 + 32, 16, 64, 32, str);
-        break;
+    case Layer::TonnetzDirection:   // the Walk View's Preview takes the detail's place
     case Layer::Last:
         break;
     }

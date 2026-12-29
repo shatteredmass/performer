@@ -71,16 +71,16 @@ UNIT_TEST("WalkCamera") {
         }
     }
 
-    CASE("it jumps when the Next Note crosses a margin") {
+    CASE("it jumps when a Next Note crosses a margin, a later ratchet hit included") {
         WalkCamera camera;
         follow(camera, { 0, 0 }, {}, {});
         int x0 = camera.x(0, 0);
         int y0 = camera.y(0);
-        // the current note moves up a row, still inside; the Next Note, a row further up, is past the top margin
-        follow(camera, { 0, 1 }, { { 0, 2 } }, { { 0, 0 } });
+        // the first hit goes up a row, still inside; the second, a row further up, is past the top margin
+        follow(camera, { 0, 0 }, { { 0, 1 }, { 0, 2 } }, {});
         expectTrue(camera.x(0, 0) != x0 || camera.y(0) != y0, "the grid did not jump");
-        expectTrue(insideMargins(camera, { 0, 2 }), "the Next Note is past a margin");
-        expectTrue(insideMargins(camera, { 0, 1 }), "the current note is past a margin");
+        expectTrue(insideMargins(camera, { 0, 2 }), "the second hit is past a margin");
+        expectTrue(insideMargins(camera, { 0, 0 }), "the current note is past a margin");
     }
 
     CASE("when everything doesn't fit, the current and Next Notes do, and the oldest Trail notes run off") {

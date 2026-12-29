@@ -3,8 +3,8 @@
 #include <cstdint>
 
 // Places the Tonnetz grid in a Walk View panel. The grid holds still while the walk moves
-// across it, so the eye can follow the moving note; it jumps only when the current note or the
-// first Next Note comes near the panel's edge.
+// across it, so the eye can follow the moving note; it jumps only when the current note or a
+// Next Note (a ratchet makes several) comes near the panel's edge.
 //
 // Spots are (i, k) grid positions: right is i + 1, up-right is k + 1. Positions on the panel are
 // in pixels from its top-left corner.
@@ -26,11 +26,14 @@ public:
     // The next follow() frames afresh.
     void reset() { _framed = false; }
 
-    // Keeps the current note and the first Next Note inside the margins. On a jump, centres on
+    // Keeps the current note and the Next Notes inside the margins. On a jump, centres on
     // the Trail, the current note and every Next Note; if they don't fit, on the current note
     // and the Next Notes alone, and the oldest Trail notes run off the edge.
     void follow(int width, int height, Spot current, const Spot *next, int nextCount, const Spot *trail, int trailCount) {
-        bool near = !_framed || nearEdge(width, height, current) || (nextCount > 0 && nearEdge(width, height, next[0]));
+        bool near = !_framed || nearEdge(width, height, current);
+        for (int n = 0; !near && n < nextCount; ++n) {
+            near = nearEdge(width, height, next[n]);
+        }
         if (!near) {
             return;
         }
