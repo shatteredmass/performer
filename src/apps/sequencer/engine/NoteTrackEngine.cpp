@@ -615,25 +615,24 @@ TonnetzPreview::Result NoteTrackEngine::tonnetzPreview(const NoteSequence &seque
     input.divisor = sequence.divisor() * (CONFIG_PPQN / CONFIG_SEQUENCE_PPQN);
     input.triggerAdvance = sequence.isTonnetz() && sequence.tonnetzAdvance() != NoteSequence::TonnetzAdvance::Sequence;
     input.target = step;
-    bool running = _engine.state().running();
-    bool playing = &sequence == _sequence && (input.triggerAdvance || running);
-    if (!playing) {
-        // Play and a pattern change return the walk to the start (see reset() and changePattern()).
-        // Play also returns the steps to the start; a pattern change during play leaves them
-        // running, except for triggers, whose steps go back with the walk.
-        input.walk.reset(sequence.tonnetzGrid(), sequence.tonnetzStartChord());
-        input.walk.fold(input.offset);
-        if (running && !input.triggerAdvance) {
-            input.state = _sequenceState;
-        } else {
-            input.state.reset();
-        }
-        input.cvDirection = tonnetzCvDirectionFrom(0.f, Tonnetz::Direction::Plus);
-    } else {
+    if (&sequence == _sequence) {
+        // the walk as the engine holds it: a stop with Play has already returned it to the start,
+        // and a pause keeps it where Continue resumes
         input.walk = _tonnetz;
         input.trail = _tonnetzTrail;
         input.state = input.triggerAdvance ? _tonnetzStepState : _sequenceState;
         input.cvDirection = tonnetzCvDirectionNow();
+    } else {
+        // a pattern change returns the walk to the start, and the steps too for triggers;
+        // gates keep the steps going
+        input.walk.reset(sequence.tonnetzGrid(), sequence.tonnetzStartChord());
+        input.walk.fold(input.offset);
+        if (input.triggerAdvance) {
+            input.state.reset();
+        } else {
+            input.state = _sequenceState;
+        }
+        input.cvDirection = tonnetzCvDirectionFrom(0.f, Tonnetz::Direction::Plus);
     }
     return TonnetzPreview::compute(input);
 }

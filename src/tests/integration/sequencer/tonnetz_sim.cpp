@@ -1850,10 +1850,10 @@ static void testPreviewMatchesPlayedGateAdvance() {
                         }));
                         auto &e = noteEngine(rig);
                         if (stopped) {
-                            // play a while and stop without a reset: Play still starts over
+                            // play a while and stop with the Play button
                             rig.engine().clockStart();
                             rig.run(5 * StepMs);
-                            rig.engine().clockStop();
+                            rig.engine().clockReset();
                             rig.run(20);
                         }
                         TonnetzPreview::Result live;
@@ -1900,6 +1900,35 @@ static void testPreviewMatchesPlayedGateAdvance() {
             }
         }
     }
+}
+
+static void testPreviewWhilePaused() {
+    g_case = "paused: the Live view shows where Continue resumes";
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        setDirections(s, "+-+0+-++-0+-+-+-");
+        s.step(6).setGate(false);
+        s.step(7).setRetrigger(2);
+        s.step(7).setLength(NoteSequence::Length::Max);
+    }));
+    auto &e = noteEngine(rig);
+    Watch w;
+    rig.onPass([&] () { w.pass(rig); });
+    rig.engine().clockStart();
+    rig.run(5 * StepMs + StepMs / 2);
+    rig.engine().clockStop();
+    rig.run(20);
+    auto live = e.tonnetzPreview();
+    StepRecord record;
+    record.noteBefore = playedNote(e);
+    w.clear();
+    rig.engine().clockContinue();
+    rig.run(2 * StepMs + StepMs / 2);
+    record.notes = w.notes;
+    record.notes.resize(std::min<size_t>(record.notes.size(), live.nextCount));
+    std::string why;
+    CHECK(sameAsPlayed(live, record, why), "%s", why.c_str());
+    CHECK(live.trail.count() > 0, "Trail of %d while paused", live.trail.count());
 }
 
 static void testPreviewMatchesPlayedTriggerAdvance() {
@@ -2156,6 +2185,7 @@ int main(int argc, char *argv[]) {
     testRangeStepsRefuse();
     testTrailFollowsPlayedNotes();
     testPreviewMatchesPlayedGateAdvance();
+    testPreviewWhilePaused();
     testPreviewMatchesPlayedTriggerAdvance();
     testPreviewCvDirection();
     testPreviewUnknown();

@@ -67,8 +67,7 @@ public:
     const TonnetzTrail &tonnetzTrail() const { return _tonnetzTrail; }
     // The Walk View's picture of the walk: Live (step -1) shows the walk now and the Next Notes
     // of the next step that moves; a step shows the walk as it will be when that step next plays.
-    // Stopped, a walk advanced by gates starts from the start chord, as Play will, and so does a
-    // sequence of the track that isn't playing, as a pattern change will.
+    // A sequence of the track that isn't playing starts from its start chord, as a pattern change will.
     TonnetzPreview::Result tonnetzPreview(int step = -1) const { return tonnetzPreview(*_sequence, step); }
     TonnetzPreview::Result tonnetzPreview(const NoteSequence &sequence, int step = -1) const;
 
