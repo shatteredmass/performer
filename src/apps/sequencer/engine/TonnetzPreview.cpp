@@ -64,6 +64,7 @@ Result compute(const Input &input) {
     Result result;
     result.walk = input.walk;
     result.trail = input.trail;
+    result.offset = offset;
 
     auto directionOf = [&] (const NoteSequence::Step &step) {
         return source == Source::Steps ? step.tonnetzDirection() : input.cvDirection;

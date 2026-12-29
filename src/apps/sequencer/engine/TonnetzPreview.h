@@ -53,6 +53,7 @@ struct Next {
 
 struct Result {
     Tonnetz walk;                   // the current walk: as it is, or as it will be before the step
+    Tonnetz::Offset offset;         // the walk's, for Tonnetz::outputSemitones() and note names
     TonnetzTrail trail;
     Next next[MaxNext];
     int nextCount = 0;

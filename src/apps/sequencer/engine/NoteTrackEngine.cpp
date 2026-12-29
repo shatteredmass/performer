@@ -514,10 +514,12 @@ void NoteTrackEngine::tonnetzSync() {
     _tonnetz.fold(tonnetzOffset());
 }
 
-Tonnetz::Offset NoteTrackEngine::tonnetzOffset() const {
-    int rootNote = _sequence->selectedRootNote(_model.project().rootNote());
-    return Tonnetz::makeOffset(_tonnetz.grid(), rootNote, _sequence->tonnetzHomeOctave() - 4 + _noteTrack.octave(),
-        _noteTrack.transpose(), _sequence->tonnetzRangeDown(), _sequence->tonnetzRangeUp());
+// The active sequence's grid is the walk's (see tonnetzSync()).
+Tonnetz::Offset NoteTrackEngine::tonnetzOffset(const NoteSequence &sequence) const {
+    int rootNote = sequence.selectedRootNote(_model.project().rootNote());
+    auto grid = &sequence == _sequence ? _tonnetz.grid() : sequence.tonnetzGrid();
+    return Tonnetz::makeOffset(grid, rootNote, sequence.tonnetzHomeOctave() - 4 + _noteTrack.octave(),
+        _noteTrack.transpose(), sequence.tonnetzRangeDown(), sequence.tonnetzRangeUp());
 }
 
 float NoteTrackEngine::tonnetzVolts(int role) const {
@@ -604,21 +606,28 @@ Tonnetz::Direction NoteTrackEngine::tonnetzCvDirection() {
     return direction;
 }
 
-TonnetzPreview::Result NoteTrackEngine::tonnetzPreview(int step) const {
-    const auto &sequence = *_sequence;
+TonnetzPreview::Result NoteTrackEngine::tonnetzPreview(const NoteSequence &sequence, int step) const {
     TonnetzPreview::Input input;
-    input.offset = tonnetzOffset();
-    input.sequence = _sequence;
+    input.offset = tonnetzOffset(sequence);
+    input.sequence = &sequence;
     input.rotate = _noteTrack.rotate();
     input.lengthBias = _noteTrack.lengthBias();
     input.divisor = sequence.divisor() * (CONFIG_PPQN / CONFIG_SEQUENCE_PPQN);
-    input.triggerAdvance = tonnetzTriggered();
+    input.triggerAdvance = sequence.isTonnetz() && sequence.tonnetzAdvance() != NoteSequence::TonnetzAdvance::Sequence;
     input.target = step;
-    if (!input.triggerAdvance && !_engine.state().running()) {
-        // Play returns to the start (see reset())
+    bool running = _engine.state().running();
+    bool playing = &sequence == _sequence && (input.triggerAdvance || running);
+    if (!playing) {
+        // Play and a pattern change return the walk to the start (see reset() and changePattern()).
+        // Play also returns the steps to the start; a pattern change during play leaves them
+        // running, except for triggers, whose steps go back with the walk.
         input.walk.reset(sequence.tonnetzGrid(), sequence.tonnetzStartChord());
         input.walk.fold(input.offset);
-        input.state.reset();
+        if (running && !input.triggerAdvance) {
+            input.state = _sequenceState;
+        } else {
+            input.state.reset();
+        }
         input.cvDirection = tonnetzCvDirectionFrom(0.f, Tonnetz::Direction::Plus);
     } else {
         input.walk = _tonnetz;

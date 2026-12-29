@@ -105,6 +105,7 @@ set(sources
     # ui/painters
     ui/painters/SequencePainter.cpp
     ui/painters/SongPainter.cpp
+    ui/painters/TonnetzPainter.cpp
     ui/painters/WindowPainter.cpp
 )
 

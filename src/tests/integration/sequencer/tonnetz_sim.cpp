@@ -2065,6 +2065,47 @@ static void testPreviewUnknown() {
     }
 }
 
+static void testPreviewOfAnotherPattern() {
+    g_case = "editing a pattern that isn't playing: its view starts from its start chord, as the pattern change will";
+    Rig rig([] (Project &p) {
+        auto &a = noteSequence(p, 0, 0);
+        a.setMode(NoteSequence::Mode::Tonnetz);
+        setAllGates(a);
+        setDirections(a, "++++++++++++++++");
+        auto &b = noteSequence(p, 0, 1);
+        b.setMode(NoteSequence::Mode::Tonnetz);
+        b.setTonnetzGrid(Grid::Major);
+        b.setRootNote(2);
+        setAllGates(b);
+        setDirections(b, "+-0++-0-+-0++-0-");
+        b.step(6).setGate(false);
+        b.step(9).setRetrigger(2);
+        b.step(9).setLength(NoteSequence::Length::Max);
+    });
+    auto &e = noteEngine(rig);
+    const auto &b = noteSequence(rig.project(), 0, 1);
+    TonnetzPreview::Result live;
+    std::vector<TonnetzPreview::Result> previews(16);
+    auto records = recordSteps(rig, 24, 4, [&] () {
+        live = e.tonnetzPreview(b);
+        for (int n = 0; n < 16; ++n) {
+            previews[n] = e.tonnetzPreview(b, n);
+        }
+        rig.project().playState().selectTrackPattern(0, 1);
+    });
+    size_t from = 5;
+    std::string why;
+    CHECK(live.trail.count() == 0, "Trail of %d for a pattern not playing", live.trail.count());
+    CHECK(sameAsPlayed(live, records[from], why), "Live: %s", why.c_str());
+    for (int n = 0; n < 16; ++n) {
+        size_t w = from;
+        while (w < records.size() && records[w].step != n) {
+            ++w;
+        }
+        CHECK(w < records.size() && sameAsPlayed(previews[n], records[w], why), "step %d: %s", n + 1, why.c_str());
+    }
+}
+
 int main(int argc, char *argv[]) {
     testDefaults();
     testListModel();
@@ -2118,6 +2159,7 @@ int main(int argc, char *argv[]) {
     testPreviewMatchesPlayedTriggerAdvance();
     testPreviewCvDirection();
     testPreviewUnknown();
+    testPreviewOfAnotherPattern();
 
     std::printf("%s: %d failure(s)\n", g_failures ? "FAILED" : "passed", g_failures);
     return g_failures ? 1 : 0;

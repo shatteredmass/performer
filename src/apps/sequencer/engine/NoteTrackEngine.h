@@ -61,13 +61,16 @@ public:
     // Counts every return to the start chord.
     uint32_t tonnetzRestartCount() const { return _tonnetzRestartCount; }
     // Root, octave and transpose of the active sequence, for Tonnetz::outputSemitones().
-    Tonnetz::Offset tonnetzOffset() const;
+    Tonnetz::Offset tonnetzOffset() const { return tonnetzOffset(*_sequence); }
+    Tonnetz::Offset tonnetzOffset(const NoteSequence &sequence) const;
     // The spots played before the current one, cleared on every return to the start chord.
     const TonnetzTrail &tonnetzTrail() const { return _tonnetzTrail; }
     // The Walk View's picture of the walk: Live (step -1) shows the walk now and the Next Notes
     // of the next step that moves; a step shows the walk as it will be when that step next plays.
-    // Stopped, a walk advanced by gates starts from the start chord, as Play will.
-    TonnetzPreview::Result tonnetzPreview(int step = -1) const;
+    // Stopped, a walk advanced by gates starts from the start chord, as Play will, and so does a
+    // sequence of the track that isn't playing, as a pattern change will.
+    TonnetzPreview::Result tonnetzPreview(int step = -1) const { return tonnetzPreview(*_sequence, step); }
+    TonnetzPreview::Result tonnetzPreview(const NoteSequence &sequence, int step = -1) const;
 
 private:
     void triggerStep(uint32_t tick, uint32_t divisor);
