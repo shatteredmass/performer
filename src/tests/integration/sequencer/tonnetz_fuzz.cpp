@@ -5,19 +5,24 @@
 // them for simulated minutes while throwing random live changes at them:
 // transport, pattern changes, mutes, fills, root/octave/transpose, grid, start
 // chord and mode switches, step edits and step holds, and the stage 3
-// settings: Random and CV directions, and trigger Advance from CV inputs (which
-// the fuzz toggles every few tens of ms) and other tracks' gates.
+// settings: moves from steps (None/P/L/R), weighted Random, and CV Level and
+// Slope sources, with trigger Advance from CV inputs (which the fuzz toggles
+// every few tens of ms) and other tracks' gates.
 //
 // After every engine pass, each Tonnetz track is checked against a shadow walk
 // made with Tonnetz.h from what the engine did: after a restart the walk must
-// be the fresh start chord, and the moves of a step must use that step's
-// direction with the edge check at the track's current offset. The chord,
-// shape, last move, grid position and moved note must all match exactly.
-// Every note heard on a gate rise must be one the walk produced, inside +-5 V.
-// Steps and CV input directions are followed exactly; Random and CV Out are
-// checked for move counts and then taken from the engine. A walk advanced by
-// triggers must make one gate's moves per rising edge, its gate must follow a
-// CV trigger, and it may only restart on Reset, a pattern or setting change.
+// be the fresh start chord, and the moves of a step must use that step's move
+// (a None move makes no move at all) with the edge check at the track's
+// current offset. The chord, shape, last move, grid position and moved note
+// must all match exactly. Every note heard on a gate rise must be one the walk
+// produced, inside +-5 V. Steps and CV input moves are followed exactly: Level
+// is a function of the voltage alone, Slope of the voltage and the previous
+// reading, and the fuzz sets the CV inputs itself. Random and CV Out are
+// checked for move counts and then taken from the engine, since the engine
+// reads a CV Out mid-pass. A walk advanced by triggers makes one gate's moves
+// per rising edge - a None move opens the gate and repeats the note - its gate
+// must follow a CV trigger, and it may only restart on Reset, a pattern or
+// setting change.
 //
 //   tonnetz_fuzz                         20 seeds, 5 simulated minutes each
 //   tonnetz_fuzz --seeds 100 --minutes 2
@@ -36,9 +41,10 @@ struct Shadow {
     uint32_t lastModeChangeMs = 0;
     uint32_t lastModeChangeTick = 0;   // engine tick: a stopped transport keeps old notes queued
     bool wasTonnetz = false;
-    float prevCv = 0.f;             // CV Read = Slope
-    StepMove prevSlope = StepMove::P;
-    bool slopeKnown = true;         // false after a Slope reading of a CV Out, which the fuzz cannot see
+    float prevCv = 0.f;             // the engine's reading at the previous CV gate (CV Read = Slope)
+    bool prevCvKnown = true;        // false once a reading the fuzz cannot see may have replaced it
+    NoteSequence::TonnetzMoveSource seenSource = NoteSequence::TonnetzMoveSource::Steps;
+    NoteSequence::TonnetzCvRead seenCvRead = NoteSequence::TonnetzCvRead::Level;
     bool inexactSince = false;      // the walk followed Random or CV Out at lastInexactTick
     uint32_t lastInexactTick = 0;
 };
@@ -145,6 +151,11 @@ private:
         s.setTonnetzDistance(int(pick(1, NoteSequence::TonnetzDistanceMax)));
         s.setTonnetzCvRead(NoteSequence::TonnetzCvRead(pick(0, 1)));
         s.setTonnetzBuffer(int(pick(0, 31)));
+        s.setTonnetzSplit(int(pick(0, uint32_t(2 * NoteSequence::TonnetzSplitMax))) - NoteSequence::TonnetzSplitMax);
+        // weights include 0 (a move never picked) and 100 % (always picked) extremes
+        s.setTonnetzWeightP(int(pick(0, uint32_t(NoteSequence::TonnetzWeightMax * 5))));
+        s.setTonnetzWeightL(int(pick(0, uint32_t(NoteSequence::TonnetzWeightMax * 5))));
+        s.setTonnetzWeightR(int(pick(0, uint32_t(NoteSequence::TonnetzWeightMax * 5))));
         r = int(pick(0, 99));
         auto advance = r < 65 ? Advance::Sequence : r < 85 ? Advance(int(Advance::CvIn1) + pick(0, 3)) : Advance(int(Advance::Track1) + pick(0, 7));
         // the UI never offers a track its own gate
@@ -401,14 +412,25 @@ private:
                 CHECK(e.tonnetz().grid() == seq.tonnetzGrid(), "seed %u track %d: restarted on grid %d, sequence grid %d", _seed, t, int(e.tonnetz().grid()), int(seq.tonnetzGrid()));
                 sh.walk.reset(seq.tonnetzGrid(), seq.tonnetzStartChord());
                 sh.prevCv = 0.f;
-                sh.prevSlope = StepMove::P;
-                sh.slopeKnown = true;
+                sh.prevCvKnown = true;
                 sh.restarts = restarts;
             }
             _allowRestart[t] = false;
 
             // the engine folds the chord back inside +-5 V at the start of every pass
             sh.walk.fold(offsetFor(t));
+
+            if (seq.isTonnetz()) {
+                // a move source or CV read change may leave the engine's previous reading holding
+                // a value the shadow cannot follow; resync on the next Slope gate
+                auto source = seq.tonnetzMoveSource();
+                auto cvRead = seq.tonnetzCvRead();
+                if (source != sh.seenSource || cvRead != sh.seenCvRead) {
+                    sh.seenSource = source;
+                    sh.seenCvRead = cvRead;
+                    sh.prevCvKnown = false;
+                }
+            }
 
             uint32_t moves = e.tonnetzMoveCount();
             int n = int(moves - sh.moves);
@@ -427,39 +449,47 @@ private:
                 if (source == Source::Steps) {
                     dir = seq.step(e.currentStep()).tonnetzMove();
                 } else if (exact) {
+                    // a CV input: the fuzz sets it, and it holds for the whole pass, so exact
                     float v = rig.engine().cvInput().channel(int(source) - int(Source::CvIn1));
                     if (seq.tonnetzCvRead() == NoteSequence::TonnetzCvRead::Level) {
-                        float zone = seq.tonnetzBufferVolts();
-                        dir = v > zone ? StepMove::P : v < -zone ? StepMove::L : StepMove::None;
+                        // four zones: above +buffer the positive side (R the most positive end),
+                        // below -buffer the negative side (P the most negative), inside the
+                        // buffer the walk rests; when |split| <= buffer the L region collapses.
+                        // Comparisons are strict, so exactly +-buffer is None.
+                        float buffer = seq.tonnetzBufferVolts();
+                        float split = seq.tonnetzSplitVolts();
+                        dir = v > buffer ? (split > buffer ? (v > split ? StepMove::R : StepMove::L) : StepMove::R)
+                            : v < -buffer ? (split < -buffer ? (v < split ? StepMove::P : StepMove::L) : StepMove::P)
+                            : StepMove::None;
+                    } else if (sh.prevCvKnown) {
+                        // Slope: rising since the previous reading is P, falling is R, equal is None
+                        dir = v > sh.prevCv ? StepMove::P : v < sh.prevCv ? StepMove::R : StepMove::None;
                     } else {
-                        if (sh.slopeKnown) {
-                            dir = v > sh.prevCv ? StepMove::P : v < sh.prevCv ? StepMove::L : sh.prevSlope;
-                        } else {
-                            // the previous reading was a CV Out: find the direction the engine took
-                            bool found = false;
-                            for (StepMove d : { StepMove::P, StepMove::L, StepMove::None }) {
-                                Tonnetz copy = sh.walk;
-                                for (int m = 0; m < n; ++m) {
-                                    copy.applyMove(NoteSequence::toTonnetzMove(d), offset);
-                                    copy.fold(offset);
-                                }
-                                if (!found && sameWalk(copy, e.tonnetz())) {
-                                    dir = d;
-                                    found = true;
-                                }
+                        // the engine's previous reading was a CV Out voltage the fuzz cannot see:
+                        // find the move that gives the engine's walk
+                        bool found = false;
+                        for (StepMove d : { StepMove::P, StepMove::L, StepMove::R }) {
+                            Tonnetz copy = sh.walk;
+                            for (int m = 0; m < n; ++m) {
+                                copy.applyMove(NoteSequence::toTonnetzMove(d), offset);
+                                copy.fold(offset);
                             }
-                            CHECK(found, "seed %u track %d t=%u: no direction gives the engine's walk", _seed, t, rig.now());
-                            sh.slopeKnown = true;
+                            if (!found && sameWalk(copy, e.tonnetz())) {
+                                dir = d;
+                                found = true;
+                            }
                         }
-                        sh.prevCv = v;
-                        sh.prevSlope = dir;
+                        CHECK(found, "seed %u track %d t=%u: no move gives the engine's walk", _seed, t, rig.now());
                     }
+                    sh.prevCv = v;
+                    sh.prevCvKnown = true;
                 } else {
                     // Random, or a CV Out read mid-pass: take the engine's walk, which is checked for
                     // range here and for shape by the unit tests; notes heard are not checked for a while
                     sh.walk = e.tonnetz();
-                    if (source >= Source::CvOut1 && seq.tonnetzCvRead() == NoteSequence::TonnetzCvRead::Slope) {
-                        sh.slopeKnown = false;
+                    if (source >= Source::CvOut1) {
+                        // the engine's previous reading is now a CV Out voltage the fuzz cannot see
+                        sh.prevCvKnown = false;
                     }
                     sh.lastInexactTick = rig.engine().tick();
                     sh.inexactSince = true;
@@ -472,6 +502,8 @@ private:
                     }
                     g_stats.moves += moves - sh.moves;
                 }
+                // a None move makes no move, so a pass with moves always has a move to make
+                CHECK(n == 0 || dir != StepMove::None, "seed %u track %d: %d moves with no move planned", _seed, t, n);
                 for (int m = 0; m < n; ++m) {
                     bool moved = sh.walk.applyMove(NoteSequence::toTonnetzMove(dir), offset);
                     // the engine folds after each step's moves (one move for these sources)
@@ -494,6 +526,16 @@ private:
 
             if (seq.isTonnetz()) {
                 auto offset = offsetFor(t);
+                // a gate that fires on a None move plays the walk's current note (it repeats), and
+                // a fold or a restart can change that note without a move being pushed above; keep
+                // it available for the heard check, deduplicated against the last entry
+                float current = sh.walk.outputSemitones(sh.walk.movedRole(), offset) / 12.f;
+                if (sh.produced.empty() || std::fabs(sh.produced.back() - current) > 1e-5f) {
+                    sh.produced.push_back(current);
+                    if (sh.produced.size() > 32) {
+                        sh.produced.pop_front();
+                    }
+                }
                 for (int role = 0; role < 3; ++role) {
                     int semitones = e.tonnetz().outputSemitones(role, offset);
                     CHECK(semitones >= -Tonnetz::EdgeSemitones && semitones <= Tonnetz::EdgeSemitones,
@@ -534,21 +576,15 @@ private:
                 sh.walk = e.tonnetz();
             }
 
-            // a CV trigger's gate opens with a move on a rising edge and closes when the input falls
-            // below 0.9 V; an input that was already high when chosen opens nothing
+            // a CV trigger's gate opens on a rising edge and closes when the input falls
+            // below 0.9 V; an input that was already high when chosen opens nothing. A None
+            // move opens the gate too: the walk rests and the current note repeats (the walk
+            // comparison above checks the move).
             if (triggered(t) && seq.tonnetzAdvance() <= NoteSequence::TonnetzAdvance::CvIn4 && !_monitoring[t]) {
                 float v = rig.engine().cvInput().channel(int(seq.tonnetzAdvance()) - int(NoteSequence::TonnetzAdvance::CvIn1));
                 // activity is the gate before mute: unmuting during a held trigger may open the output
                 bool active = e.activity();
                 CHECK(!active || v > 0.9f, "seed %u track %d t=%u: gate high with the trigger input at %f V", _seed, t, rig.now(), v);
-                CHECK(!active || _lastActivity[t] || movesThisPass > 0, "seed %u track %d t=%u: gate opened with no move", _seed, t, rig.now());
-                if (active && !_lastActivity[t] && movesThisPass == 0) {
-                    std::printf("      input %f V, moves %u, restarts %u, mute %d, source %d\n", v, e.tonnetzMoveCount(), e.tonnetzRestartCount(),
-                        int(e.mute()), int(seq.tonnetzMoveSource()));
-                    for (const auto &ev : _log) {
-                        std::printf("      event t=%u %s\n", ev.first, ev.second.c_str());
-                    }
-                }
                 ++g_stats.triggerChecks;
             }
 
@@ -592,7 +628,6 @@ private:
                 }
             }
             _lastGate[t] = gate;
-            _lastActivity[t] = e.activity();
         }
         _prevTick = tick;
         _prevRunning = running;
@@ -603,7 +638,6 @@ private:
     Rig *_rig = nullptr;
     Shadow _shadow[CONFIG_TRACK_COUNT];
     bool _lastGate[CONFIG_TRACK_COUNT] = {};
-    bool _lastActivity[CONFIG_TRACK_COUNT] = {};
     bool _monitoring[CONFIG_TRACK_COUNT] = {};
     std::deque<std::pair<uint32_t, std::string>> _log;
     // restarts the fuzz predicts from what it did: checked on the next pass

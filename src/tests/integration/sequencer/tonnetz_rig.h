@@ -64,6 +64,12 @@ static std::vector<int> referenceWalk(Grid grid, StartChord start, const std::ve
     return notes;
 }
 
+// The reference walk under the range the engine actually uses for the track, so refusals and
+// folding match what the engine does. Read the offset after the settings that shape it are set.
+static std::vector<int> engineWalk(Rig &rig, Grid grid, StartChord start, const std::vector<StepMove> &moves, int track = 0) {
+    return referenceWalk(grid, start, moves, noteEngine(rig, track).tonnetzOffset());
+}
+
 static std::vector<StepMove> repeatMoves(const char *moves, int count) {
     std::vector<StepMove> result;
     int n = int(std::strlen(moves));
@@ -71,6 +77,35 @@ static std::vector<StepMove> repeatMoves(const char *moves, int count) {
         result.push_back(moveFromChar(moves[i % n]));
     }
     return result;
+}
+
+// The CV Level mapping from the spec (NoteTrackEngine::tonnetzCvMoveFrom): the move each
+// voltage gives, for a buffer centred on 0 V and a split on either side. Comparisons are
+// strict, so exactly +-buffer is None and exactly the split is L.
+static std::vector<StepMove> levelMoves(const std::vector<float> &volts, float bufferVolts, float splitVolts) {
+    std::vector<StepMove> moves;
+    for (float v : volts) {
+        if (v > bufferVolts) {
+            moves.push_back(splitVolts > bufferVolts ? (v > splitVolts ? StepMove::R : StepMove::L) : StepMove::R);
+        } else if (v < -bufferVolts) {
+            moves.push_back(splitVolts < -bufferVolts ? (v < splitVolts ? StepMove::P : StepMove::L) : StepMove::P);
+        } else {
+            moves.push_back(StepMove::None);
+        }
+    }
+    return moves;
+}
+
+// The CV Slope mapping: rising since the previous reading is P, falling is R, flat is None.
+// The first reading compares with 0 V, as the engine's reset does.
+static std::vector<StepMove> slopeMoves(const std::vector<float> &volts) {
+    std::vector<StepMove> moves;
+    float prev = 0.f;
+    for (float v : volts) {
+        moves.push_back(v > prev ? StepMove::P : v < prev ? StepMove::R : StepMove::None);
+        prev = v;
+    }
+    return moves;
 }
 
 static std::string notesToString(const std::vector<int> &notes, size_t max = 24) {

@@ -335,8 +335,13 @@ void NoteSequence::write(VersionedSerializedWriter &writer) const {
     writer.write(_tonnetzExtra.raw);
     writer.write(_tonnetzHome);
     writer.write(_tonnetzRange.raw);
-    writer.write(_tonnetzWeights.raw);
-    writer.write(_tonnetzSplit);
+    // the weightings and the split were added in Version36: write them only at that version or
+    // later, mirroring read(), so a file stamped older loads as it did before (production always
+    // writes Latest)
+    if (writer.writerVersion() >= ProjectVersion::Version36) {
+        writer.write(_tonnetzWeights.raw);
+        writer.write(_tonnetzSplit);
+    }
 }
 
 void NoteSequence::read(VersionedSerializedReader &reader) {

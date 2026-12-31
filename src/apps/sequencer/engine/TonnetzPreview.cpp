@@ -91,15 +91,19 @@ Result compute(const Input &input) {
         return result;
     }
 
-    // triggers with a CV move leave the step pointer alone: the next trigger moves by the CV
-    if (input.triggerAdvance && source != Source::Steps) {
+    // a CV move source gives every step the same move: what the walk does next is the CV move
+    // now. None means the walk rests, so there is no Next Note (Status::NoMove).
+    if (source != Source::Steps) {
         if (input.cvMove == StepMove::None) {
             result.status = Status::NoMove;
-        } else {
+            return result;
+        }
+        // triggers with a CV move leave the step pointer alone: the next trigger moves by the CV
+        if (input.triggerAdvance) {
             addNext(result, input.cvMove, 1, offset);
             result.status = Status::Ok;
+            return result;
         }
-        return result;
     }
 
     int firstStep = sequence.firstStep();

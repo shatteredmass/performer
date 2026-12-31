@@ -537,21 +537,46 @@ int NoteTrackEngine::tonnetzPlan(NoteSequence::StepMove stepMove, NoteSequence::
         plan[0] = stepMove;
         return 1;
     case NoteSequence::TonnetzMoveSource::Random: {
-        // 1 to Distance moves, each count equally likely. Each picks among the moves that
-        // stay in range, so the walk turns at the octave limits instead of repeating notes.
+        // 1 to Distance moves, each count equally likely. Each move is a weighted pick among
+        // P, L, R by the sequence's weightings (a sum of 0 is uniform), restricted to the moves
+        // that stay in range so the walk turns at the octave limits instead of repeating notes.
+        // If no move is allowed, pick uniformly among all three.
         int count = 1 + randomBelow(sequence.tonnetzDistance());
         auto offset = tonnetzOffset();
         Tonnetz walk = _tonnetz;
         static const NoteSequence::StepMove options[3] = { NoteSequence::StepMove::P, NoteSequence::StepMove::L, NoteSequence::StepMove::R };
+        int weight[3] = { sequence.tonnetzWeightP(), sequence.tonnetzWeightL(), sequence.tonnetzWeightR() };
         for (int i = 0; i < count; ++i) {
-            NoteSequence::StepMove allowed[3];
+            int allowed[3];
             int allowedCount = 0;
             for (int j = 0; j < 3; ++j) {
                 if (walk.canMove(NoteSequence::toTonnetzMove(options[j]), offset)) {
-                    allowed[allowedCount++] = options[j];
+                    allowed[allowedCount++] = j;
                 }
             }
-            plan[i] = allowedCount > 0 ? allowed[randomBelow(allowedCount)] : options[randomBelow(3)];
+            int chosen;
+            if (allowedCount == 0) {
+                chosen = randomBelow(3);
+            } else {
+                int total = 0;
+                for (int j = 0; j < allowedCount; ++j) {
+                    total += weight[allowed[j]];
+                }
+                if (total == 0) {
+                    chosen = allowed[randomBelow(allowedCount)];
+                } else {
+                    int pick = randomBelow(total);
+                    chosen = allowed[allowedCount - 1];
+                    for (int j = 0; j < allowedCount; ++j) {
+                        if (pick < weight[allowed[j]]) {
+                            chosen = allowed[j];
+                            break;
+                        }
+                        pick -= weight[allowed[j]];
+                    }
+                }
+            }
+            plan[i] = options[chosen];
             walk.applyMove(NoteSequence::toTonnetzMove(plan[i]), offset);
         }
         return count;
@@ -589,15 +614,26 @@ float NoteTrackEngine::tonnetzCvVolts() const {
         _engine.cvOutput().channel(int(source) - int(NoteSequence::TonnetzMoveSource::CvOut1));
 }
 
-// Level: above +buffer is R, below -buffer is P, inside the buffer is None.
+// Level: buffer centred on 0 V; split on either side, never clamped. Above +buffer is the
+// positive side (R the most positive end), below -buffer the negative side (P the most negative);
+// inside the buffer is None. When |split| <= buffer the L region collapses.
 // Slope: rising since the previous reading is P, falling is R, equal is None.
 NoteSequence::StepMove NoteTrackEngine::tonnetzCvMoveFrom(float prevCv) const {
     const auto &sequence = *_sequence;
     float volts = tonnetzCvVolts();
     if (sequence.tonnetzCvRead() == NoteSequence::TonnetzCvRead::Level) {
         float buffer = sequence.tonnetzBufferVolts();
-        return volts > buffer ? NoteSequence::StepMove::R :
-            volts < -buffer ? NoteSequence::StepMove::P : NoteSequence::StepMove::None;
+        float split = sequence.tonnetzSplitVolts();
+        if (volts > buffer) {
+            // positive side: R is the most positive end
+            return split > buffer ? (volts > split ? NoteSequence::StepMove::R : NoteSequence::StepMove::L)
+                                  : NoteSequence::StepMove::R;
+        } else if (volts < -buffer) {
+            // negative side: P is the most negative end
+            return split < -buffer ? (volts < split ? NoteSequence::StepMove::P : NoteSequence::StepMove::L)
+                                   : NoteSequence::StepMove::P;
+        }
+        return NoteSequence::StepMove::None;   // the buffer: the walk rests
     }
     return volts > prevCv ? NoteSequence::StepMove::P :
         volts < prevCv ? NoteSequence::StepMove::R : NoteSequence::StepMove::None;
