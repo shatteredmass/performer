@@ -25,10 +25,10 @@ public:
         TonnetzRangeDown,
         TonnetzRangeUp,
         TonnetzAdvance,
-        TonnetzDirection,
+        TonnetzMove,
         TonnetzDistance,
         TonnetzCvRead,
-        TonnetzZeroZone,
+        TonnetzBuffer,
         Last
     };
 
@@ -106,17 +106,17 @@ public:
         uint32_t mask = (1u << (Mode + 1)) - 1;
         if (_sequence->isTonnetz()) {
             mask |= (1u << TonnetzGrid) | (1u << TonnetzHome) | (1u << TonnetzRangeDown) | (1u << TonnetzRangeUp) |
-                    (1u << TonnetzAdvance) | (1u << TonnetzDirection);
+                    (1u << TonnetzAdvance) | (1u << TonnetzMove);
             if (_sequence->tonnetzGrid() == Tonnetz::Grid::Chromatic) {
                 mask |= 1u << TonnetzStartChord;
             }
-            auto source = _sequence->tonnetzDirectionSource();
-            if (source == NoteSequence::TonnetzDirectionSource::Random) {
+            auto source = _sequence->tonnetzMoveSource();
+            if (source == NoteSequence::TonnetzMoveSource::Random) {
                 mask |= 1u << TonnetzDistance;
-            } else if (source != NoteSequence::TonnetzDirectionSource::Steps) {
+            } else if (source != NoteSequence::TonnetzMoveSource::Steps) {
                 mask |= 1u << TonnetzCvRead;
                 if (_sequence->tonnetzCvRead() == NoteSequence::TonnetzCvRead::Level) {
-                    mask |= 1u << TonnetzZeroZone;
+                    mask |= 1u << TonnetzBuffer;
                 }
             }
         }
@@ -176,10 +176,10 @@ private:
         case TonnetzRangeDown:  return "Range Down";
         case TonnetzRangeUp:    return "Range Up";
         case TonnetzAdvance:    return "Advance";
-        case TonnetzDirection:  return "Direction";
+        case TonnetzMove:       return "Move";
         case TonnetzDistance:   return "Distance";
         case TonnetzCvRead:     return "CV Read";
-        case TonnetzZeroZone:   return "Zero Zone";
+        case TonnetzBuffer:     return "Buffer";
         case Last:              break;
         }
         return nullptr;
@@ -233,8 +233,8 @@ private:
         case TonnetzAdvance:
             _sequence->printTonnetzAdvance(str);
             break;
-        case TonnetzDirection:
-            _sequence->printTonnetzDirectionSource(str);
+        case TonnetzMove:
+            _sequence->printTonnetzMoveSource(str);
             break;
         case TonnetzDistance:
             _sequence->printTonnetzDistance(str);
@@ -242,8 +242,8 @@ private:
         case TonnetzCvRead:
             _sequence->printTonnetzCvRead(str);
             break;
-        case TonnetzZeroZone:
-            _sequence->printTonnetzZeroZone(str);
+        case TonnetzBuffer:
+            _sequence->printTonnetzBuffer(str);
             break;
         case Last:
             break;
@@ -294,8 +294,8 @@ private:
         case TonnetzAdvance:
             _sequence->editTonnetzAdvance(value, shift);
             break;
-        case TonnetzDirection:
-            _sequence->editTonnetzDirectionSource(value, shift);
+        case TonnetzMove:
+            _sequence->editTonnetzMoveSource(value, shift);
             break;
         case TonnetzDistance:
             _sequence->editTonnetzDistance(value, shift);
@@ -303,8 +303,8 @@ private:
         case TonnetzCvRead:
             _sequence->editTonnetzCvRead(value, shift);
             break;
-        case TonnetzZeroZone:
-            _sequence->editTonnetzZeroZone(value, shift);
+        case TonnetzBuffer:
+            _sequence->editTonnetzBuffer(value, shift);
             break;
         case Last:
             break;

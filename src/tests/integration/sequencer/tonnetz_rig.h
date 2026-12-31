@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-typedef Tonnetz::Direction Dir;
+typedef NoteSequence::StepMove StepMove;
 typedef Tonnetz::Grid Grid;
 typedef Tonnetz::StartChord StartChord;
 
@@ -26,14 +26,19 @@ static NoteTrackEngine &noteEngine(Rig &rig, int track = 0) {
     return rig.engine().trackEngine(track).as<NoteTrackEngine>();
 }
 
-static Dir dirFromChar(char c) {
-    return c == '+' ? Dir::Plus : c == '-' ? Dir::Minus : Dir::Back;
+static StepMove moveFromChar(char c) {
+    switch (c) {
+    case 'P': return StepMove::P;
+    case 'L': return StepMove::L;
+    case 'R': return StepMove::R;
+    default:  return StepMove::None;
+    }
 }
 
-// Fills directions from a string of '+', '-' and '0', starting at step 0.
-static void setDirections(NoteSequence &sequence, const char *dirs) {
-    for (int i = 0; dirs[i] && i < CONFIG_STEP_COUNT; ++i) {
-        sequence.step(i).setTonnetzDirection(dirFromChar(dirs[i]));
+// Fills moves from a string of 'P', 'L', 'R' and 'N' (no move), starting at step 0.
+static void setMoves(NoteSequence &sequence, const char *moves) {
+    for (int i = 0; moves[i] && i < CONFIG_STEP_COUNT; ++i) {
+        sequence.step(i).setTonnetzMove(moveFromChar(moves[i]));
     }
 }
 
@@ -48,22 +53,22 @@ static int semitonesFromVolts(float volts) {
 }
 
 // Moved notes, in semitones from 0 V, of a fresh walk making the given moves.
-static std::vector<int> referenceWalk(Grid grid, StartChord start, const std::vector<Dir> &dirs, Tonnetz::Offset offset = { 0, 0 }) {
+static std::vector<int> referenceWalk(Grid grid, StartChord start, const std::vector<StepMove> &moves, Tonnetz::Offset offset = { 0, 0 }) {
     Tonnetz t;
     t.reset(grid, start);
     std::vector<int> notes;
-    for (auto d : dirs) {
-        t.move(d, offset);
+    for (auto move : moves) {
+        t.applyMove(NoteSequence::toTonnetzMove(move), offset);
         notes.push_back(t.outputSemitones(t.movedRole(), offset));
     }
     return notes;
 }
 
-static std::vector<Dir> repeatDirs(const char *dirs, int count) {
-    std::vector<Dir> result;
-    int n = int(std::strlen(dirs));
+static std::vector<StepMove> repeatMoves(const char *moves, int count) {
+    std::vector<StepMove> result;
+    int n = int(std::strlen(moves));
     for (int i = 0; i < count; ++i) {
-        result.push_back(dirFromChar(dirs[i % n]));
+        result.push_back(moveFromChar(moves[i % n]));
     }
     return result;
 }

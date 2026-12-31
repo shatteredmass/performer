@@ -39,10 +39,16 @@ enum class Function {
 };
 
 static const char *functionNames[] = { "GATE", "RETRIG", "LENGTH", "NOTE", "COND" };
-static const char *tonnetzFunctionNames[] = { "GATE", "RETRIG", "LENGTH", "DIR", "COND" };
+static const char *tonnetzFunctionNames[] = { "GATE", "RETRIG", "LENGTH", "MOVE", "COND" };
 
-static const char *tonnetzDirectionSymbol(int value) {
-    return value > 0 ? "+" : value < 0 ? "-" : "0";
+// The step's move as a letter; None has no symbol, its gate box stays empty.
+static const char *tonnetzMoveSymbol(int value) {
+    switch (value) {
+    case 1:  return "P";
+    case 2:  return "L";
+    case 3:  return "R";
+    default: return "";
+    }
 }
 
 static const NoteSequenceListModel::Item quickEditItems[8] = {
@@ -85,8 +91,8 @@ void NoteSequenceEditPage::exit() {
 }
 
 void NoteSequenceEditPage::draw(Canvas &canvas) {
-    if (layer() == Layer::TonnetzDirection) {
-        drawTonnetzDirection(canvas);
+    if (layer() == Layer::TonnetzMove) {
+        drawTonnetzMove(canvas);
         return;
     }
 
@@ -245,7 +251,7 @@ void NoteSequenceEditPage::draw(Canvas &canvas) {
             canvas.drawText(x + (stepWidth - canvas.textWidth(str) + 1) / 2, y + 27, str);
             break;
         }
-        case Layer::TonnetzDirection:   // drawn by drawTonnetzDirection()
+        case Layer::TonnetzMove:   // drawn by drawTonnetzMove()
         case Layer::Last:
             break;
         }
@@ -267,14 +273,14 @@ void NoteSequenceEditPage::draw(Canvas &canvas) {
     }
 }
 
-// Screen areas on the Direction layer: steps in columns 0 to 127, a divider at 128, and the Walk
+// Screen areas on the Move layer: steps in columns 0 to 127, a divider at 128, and the Walk
 // View in columns 130 to 255, rows 10 to 53.
 static constexpr int WalkX = 130;
 static constexpr int WalkY = 10;
 static constexpr int WalkWidth = 126;
 static constexpr int WalkHeight = 44;
 
-void NoteSequenceEditPage::drawTonnetzDirection(Canvas &canvas) {
+void NoteSequenceEditPage::drawTonnetzMove(Canvas &canvas) {
     const auto &trackEngine = _engine.selectedTrackEngine().as<NoteTrackEngine>();
     const auto &sequence = _project.selectedNoteSequence();
     int currentStep = trackEngine.isActiveSequence(sequence) ? trackEngine.currentStep() : -1;
@@ -301,10 +307,10 @@ void NoteSequenceEditPage::drawTonnetzDirection(Canvas &canvas) {
     canvas.vline(128, WalkY, WalkHeight);
 }
 
-// Two rows of eight, laid out like the step buttons: the stock gate box with the direction inside.
+// Two rows of eight, laid out like the step buttons: the stock gate box with the move inside.
 void NoteSequenceEditPage::drawTonnetzSteps(Canvas &canvas, const NoteSequence &sequence, int currentStep) {
-    // directions from Random or CV leave the steps' directions unused: show them dim
-    bool used = sequence.tonnetzDirectionSource() == NoteSequence::TonnetzDirectionSource::Steps;
+    // moves from Random or CV leave the steps' moves unused: show them dim
+    bool used = sequence.tonnetzMoveSource() == NoteSequence::TonnetzMoveSource::Steps;
 
     canvas.setFont(Font::Tiny);
     canvas.setBlendMode(BlendMode::Set);
@@ -322,13 +328,13 @@ void NoteSequenceEditPage::drawTonnetzSteps(Canvas &canvas, const NoteSequence &
         canvas.setColor(stepIndex == currentStep ? 0xf : inLoop ? 0x7 : 0x3);
         canvas.drawRect(x + 2, y + 6, 12, 12);
 
-        const char *symbol = tonnetzDirectionSymbol(step.tonnetzDirectionValue());
+        const char *symbol = tonnetzMoveSymbol(step.tonnetzMoveValue());
         int symbolX = x + 2 + (12 - canvas.textWidth(symbol) + 1) / 2;
         int symbolY = y + 6 + 8;
         if (step.gate()) {
             canvas.setColor(inLoop ? 0xf : 0x5);
             canvas.fillRect(x + 4, y + 8, 8, 8);
-            if (used) {
+            if (used && symbol[0]) {
                 // dark, cut out of the fill
                 canvas.setBlendMode(BlendMode::Sub);
                 canvas.setColor(0xf);
@@ -338,7 +344,9 @@ void NoteSequenceEditPage::drawTonnetzSteps(Canvas &canvas, const NoteSequence &
         } else {
             canvas.setColor(used && inLoop ? 0x7 : 0x3);
         }
-        canvas.drawText(symbolX, symbolY, symbol);
+        if (symbol[0]) {
+            canvas.drawText(symbolX, symbolY, symbol);
+        }
         canvas.setBlendMode(BlendMode::Set);
     }
 }
@@ -364,8 +372,10 @@ void NoteSequenceEditPage::drawTonnetzWalk(Canvas &canvas, const NoteTrackEngine
         caption("S%d", target + 1);
         if (view.status == TonnetzPreview::Status::NoGate) {
             caption(" NO GATE");
+        } else if (view.status == TonnetzPreview::Status::NoMove) {
+            caption(" NO MOVE");
         } else {
-            caption(tonnetzDirectionSymbol(sequence.step(target).tonnetzDirectionValue()));
+            caption(tonnetzMoveSymbol(sequence.step(target).tonnetzMoveValue()));
         }
     }
     TonnetzPainter::drawWalk(canvas, WalkX, WalkY, WalkWidth, WalkHeight, view, _walkCamera, target >= 0 ? (const char *)caption : nullptr);
@@ -529,8 +539,8 @@ void NoteSequenceEditPage::encoder(EncoderEvent &event) {
             case Layer::Condition:
                 step.setCondition(ModelUtils::adjustedEnum(step.condition(), event.value()));
                 break;
-            case Layer::TonnetzDirection:
-                step.setTonnetzDirectionValue(step.tonnetzDirectionValue() + event.value());
+            case Layer::TonnetzMove:
+                step.setTonnetzMoveValue((step.tonnetzMoveValue() + event.value() + 4) % 4);
                 break;
             case Layer::Last:
                 break;
@@ -567,9 +577,9 @@ void NoteSequenceEditPage::midi(MidiEvent &event) {
 }
 
 void NoteSequenceEditPage::switchLayer(int functionKey, bool shift) {
-    // in Tonnetz mode F4 opens the Direction layer only
+    // in Tonnetz mode F4 opens the Move layer only
     if (Function(functionKey) == Function::Note && _project.selectedNoteSequence().isTonnetz()) {
-        setLayer(Layer::TonnetzDirection);
+        setLayer(Layer::TonnetzMove);
         return;
     }
 
@@ -670,7 +680,7 @@ int NoteSequenceEditPage::activeFunctionKey() {
     case Layer::Note:
     case Layer::NoteVariationRange:
     case Layer::NoteVariationProbability:
-    case Layer::TonnetzDirection:
+    case Layer::TonnetzMove:
         return 3;
     case Layer::Condition:
         return 4;
@@ -685,7 +695,7 @@ void NoteSequenceEditPage::updateMonitorStep() {
     auto &trackEngine = _engine.selectedTrackEngine().as<NoteTrackEngine>();
 
     // TODO should we monitor an all layers not just note?
-    if ((layer() == Layer::Note || layer() == Layer::TonnetzDirection) && !_stepSelection.isPersisted() && _stepSelection.any()) {
+    if ((layer() == Layer::Note || layer() == Layer::TonnetzMove) && !_stepSelection.isPersisted() && _stepSelection.any()) {
         trackEngine.setMonitorStep(_stepSelection.first());
     } else {
         trackEngine.setMonitorStep(-1);
@@ -824,7 +834,7 @@ void NoteSequenceEditPage::drawDetail(Canvas &canvas, const NoteSequence::Step &
         canvas.setFont(Font::Small);
         canvas.drawTextCentered(64 + 32, 16, 96, 32, str);
         break;
-    case Layer::TonnetzDirection:   // the Walk View's Preview takes the detail's place
+    case Layer::TonnetzMove:   // the Walk View's Preview takes the detail's place
     case Layer::Last:
         break;
     }

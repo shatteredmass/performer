@@ -8,27 +8,28 @@
 
 using Grid = Tonnetz::Grid;
 using StartChord = Tonnetz::StartChord;
-using Direction = Tonnetz::Direction;
 
-static const int Refused = 1000;
-
-static Direction parseDirection(char c) {
+// Parses a move character: 'P', 'L', 'R', or anything else for no move.
+static Tonnetz::Move parseMove(char c) {
     switch (c) {
-    case '+': return Direction::Plus;
-    case '-': return Direction::Minus;
-    default:  return Direction::Back;
+    case 'P': return Tonnetz::Move::P;
+    case 'L': return Tonnetz::Move::L;
+    case 'R': return Tonnetz::Move::R;
+    default:  return Tonnetz::Move::Last;
     }
 }
 
-// Plays one direction per gate from the start chord and checks the moved
-// note (semitones from the root) after each gate.
-static void expectWalk(Grid grid, StartChord startChord, const char *directions, const int *expected, int count) {
+// Plays one move per gate from the start chord and checks the moved note
+// (semitones from the root) after each gate. No move ('N') leaves the note alone.
+static void expectWalk(Grid grid, StartChord startChord, const char *moves, const int *expected, int count) {
     Tonnetz tonnetz;
     tonnetz.reset(grid, startChord);
-    expectEqual(int(strlen(directions)), count, "directions and expected notes differ in length");
+    expectEqual(int(strlen(moves)), count, "moves and expected notes differ in length");
     for (int gate = 0; gate < count; ++gate) {
-        bool moved = tonnetz.move(parseDirection(directions[gate]));
-        expectTrue(moved, "move refused");
+        Tonnetz::Move move = parseMove(moves[gate]);
+        if (move != Tonnetz::Move::Last) {
+            expectTrue(tonnetz.applyMove(move, {}), "move refused");
+        }
         int note = tonnetz.movedNoteSemitones();
         if (note != expected[gate]) {
             print("gate %d: moved note %d, expected %d\n", gate + 1, note, expected[gate]);
@@ -37,9 +38,9 @@ static void expectWalk(Grid grid, StartChord startChord, const char *directions,
     }
 }
 
-#define WALK(_grid_, _start_, _dirs_, ...) do { \
+#define WALK(_grid_, _start_, _moves_, ...) do { \
     static const int expected[] = { __VA_ARGS__ }; \
-    expectWalk(_grid_, _start_, _dirs_, expected, int(sizeof(expected) / sizeof(expected[0]))); \
+    expectWalk(_grid_, _start_, _moves_, expected, int(sizeof(expected) / sizeof(expected[0]))); \
 } while (0)
 
 // Small deterministic generator, so random walks repeat on every platform.
@@ -91,8 +92,8 @@ static int countSame(const Tonnetz &a, const Tonnetz &b) {
 static void randomWalk(Tonnetz &t, Rng &rng, int moves, int offset) {
     for (int n = 0; n < moves; ++n) {
         Tonnetz before = t;
-        Direction direction = Direction(rng.next() % 3);
-        bool moved = t.move(direction, offset);
+        Tonnetz::Move move = Tonnetz::Move(rng.next() % 3);
+        bool moved = t.applyMove(move, Tonnetz::Offset(offset));
         if (moved) {
             expectEqual(countSame(before, t), 2, "a move must keep two notes");
             expectTrue(t.isMinor() != before.isMinor(), "a move must flip the shape");
@@ -100,7 +101,6 @@ static void randomWalk(Tonnetz &t, Rng &rng, int moves, int offset) {
             expectTrue(note >= -Tonnetz::EdgeSemitones && note <= Tonnetz::EdgeSemitones, "moved past the edge");
         } else {
             expectEqual(countSame(before, t), 3, "a refused move must change nothing");
-            expectEqual(int(t.lastMove()), int(before.lastMove()), "a refused move must keep the last move");
             expectEqual(t.movedNoteSemitones(), before.movedNoteSemitones(), "a refused move must repeat the note");
         }
         expectValidChord(t);
@@ -111,115 +111,83 @@ UNIT_TEST("Tonnetz") {
 
     // Chromatic grid
 
-    CASE("A: major, + x 6") {
-        WALK(Grid::Chromatic, StartChord::Major, "++++++", 3, 8, 5, 9, 4, 7);
+    CASE("A: major, P x 6") {
+        WALK(Grid::Chromatic, StartChord::Major, "PPPPPP", 3, 4, 3, 4, 3, 4);
     }
 
-    CASE("B: major, - x 6") {
-        WALK(Grid::Chromatic, StartChord::Major, "------", -1, 8, 1, 9, 0, 7);
+    CASE("B: major, L x 6") {
+        WALK(Grid::Chromatic, StartChord::Major, "LLLLLL", -1, 0, -1, 0, -1, 0);
     }
 
-    CASE("C: major, 0 x 4") {
-        WALK(Grid::Chromatic, StartChord::Major, "0000", 9, 7, 9, 7);
+    CASE("C: major, P L R x 2") {
+        WALK(Grid::Chromatic, StartChord::Major, "PLRPLR", 3, 8, 5, 9, 4, 7);
     }
 
-    CASE("D: minor, + x 6") {
-        WALK(Grid::Chromatic, StartChord::Minor, "++++++", 4, -1, 2, -2, 3, 0);
+    CASE("D: major, L P R x 2") {
+        WALK(Grid::Chromatic, StartChord::Major, "LPRLPR", -1, 8, 1, 9, 0, 7);
     }
 
-    CASE("E: minor, - x 6") {
-        WALK(Grid::Chromatic, StartChord::Minor, "------", 8, -1, 6, -2, 7, 0);
+    CASE("E: major, N makes no move") {
+        WALK(Grid::Chromatic, StartChord::Major, "PPNNPP", 3, 4, 4, 4, 3, 4);
     }
 
-    CASE("F: major, + - x 4") {
-        WALK(Grid::Chromatic, StartChord::Major, "+-+-+-+-", 3, -2, 6, 1, -3, 4, 0, -5);
+    CASE("F: major, P L x 3") {
+        WALK(Grid::Chromatic, StartChord::Major, "PLPLPL", 3, 8, -1, 4, 7, 0);
     }
 
-    CASE("G: major, - + x 4") {
-        WALK(Grid::Chromatic, StartChord::Major, "-+-+-+-+", -1, 2, 6, -3, 1, 4, -4, -1);
+    CASE("G: major, R P R P L R") {
+        WALK(Grid::Chromatic, StartChord::Major, "RPRPLR", 9, 1, 6, 10, 5, 8);
     }
 
-    CASE("H: major, + + 0 0 +") {
-        WALK(Grid::Chromatic, StartChord::Major, "++00+", 3, 8, 7, 8, 5);
+    CASE("H: minor, P x 6") {
+        WALK(Grid::Chromatic, StartChord::Minor, "PPPPPP", 4, 3, 4, 3, 4, 3);
     }
 
-    CASE("I: minor, + - repeated, edge") {
-        Tonnetz t;
-        t.reset(Grid::Chromatic, StartChord::Minor);
-        int firstRefused = 0;
-        int notes[112];
-        for (int gate = 1; gate <= 111; ++gate) {
-            Direction direction = gate % 2 == 1 ? Direction::Plus : Direction::Minus;
-            bool moved = t.move(direction);
-            notes[gate] = moved ? t.movedNoteSemitones() : Refused;
-            if (!moved && firstRefused == 0) {
-                firstRefused = gate;
-            }
-        }
-        print("first refused at gate %d\n", firstRefused);
-        expectEqual(firstRefused, 107);
-        static const int expected[] = { 60, 52, 57, Refused, 53, Refused, 56, Refused };
-        for (int n = 0; n < 8; ++n) {
-            int gate = 104 + n;
-            if (notes[gate] != expected[n]) {
-                print("gate %d: %d, expected %d\n", gate, notes[gate], expected[n]);
-            }
-            expectEqual(notes[gate], expected[n]);
-        }
+    CASE("I: minor, L x 6") {
+        WALK(Grid::Chromatic, StartChord::Minor, "LLLLLL", 8, 7, 8, 7, 8, 7);
+    }
+
+    CASE("J: minor, P L x 3") {
+        WALK(Grid::Chromatic, StartChord::Minor, "PLPLPL", 4, -1, 8, 3, 0, 7);
     }
 
     // Keyed grids
 
-    CASE("J: major grid, + x 6") {
-        WALK(Grid::Major, StartChord::Major, "++++++", 9, 2, 5, 4, 11, 7);
+    CASE("K: major grid, P x 6") {
+        WALK(Grid::Major, StartChord::Major, "PPPPPP", 9, 11, 9, 11, 9, 11);
     }
 
-    CASE("K: major grid, - x 6") {
-        WALK(Grid::Major, StartChord::Major, "------", 5, 9, 2, 4, 0, 7);
+    CASE("L: major grid, L x 6") {
+        WALK(Grid::Major, StartChord::Major, "LLLLLL", 5, 0, 5, 0, 5, 0);
     }
 
-    CASE("L: phrygian grid, + x 6") {
-        WALK(Grid::Phrygian, StartChord::Major, "++++++", 8, 1, 5, 3, 10, 7);
+    CASE("M: major grid, P L R x 2") {
+        WALK(Grid::Major, StartChord::Major, "PLRPLR", 9, 2, 5, 4, 11, 7);
     }
 
-    CASE("M: dorian grid, - x 6") {
-        WALK(Grid::Dorian, StartChord::Major, "------", 5, 9, 2, 3, 0, 7);
+    CASE("N: phrygian grid, P x 6") {
+        WALK(Grid::Phrygian, StartChord::Major, "PPPPPP", 8, 10, 8, 10, 8, 10);
     }
 
-    CASE("N: minor grid, - + x 4") {
-        WALK(Grid::Minor, StartChord::Major, "-+-+-+-+", 5, 14, 12, 8, 19, 15, 14, 22);
+    CASE("O: dorian grid, L R L R L R") {
+        WALK(Grid::Dorian, StartChord::Major, "LRLRLR", 5, 14, 12, 9, 19, 15);
     }
 
-    CASE("O: major grid, 0 x 4") {
-        WALK(Grid::Major, StartChord::Major, "0000", 4, 7, 4, 7);
-    }
-
-    CASE("P: major grid, + + 0 0 +") {
-        WALK(Grid::Major, StartChord::Major, "++00+", 9, 2, 7, 2, 5);
+    CASE("P: minor grid, L R L R L R") {
+        WALK(Grid::Minor, StartChord::Major, "LRLRLR", 5, 14, 12, 8, 19, 15);
     }
 
     // Extra checks
 
-    CASE("first gate plays the first move, not the root") {
-        WALK(Grid::Chromatic, StartChord::Major, "+", 3);
-        WALK(Grid::Chromatic, StartChord::Major, "-", -1);
-        WALK(Grid::Chromatic, StartChord::Major, "0", 9);
-        WALK(Grid::Chromatic, StartChord::Minor, "+", 4);
-        WALK(Grid::Chromatic, StartChord::Minor, "-", 8);
-        WALK(Grid::Chromatic, StartChord::Minor, "0", -2);
-        WALK(Grid::Major, StartChord::Major, "+", 9);
-        WALK(Grid::Major, StartChord::Major, "-", 5);
-        WALK(Grid::Major, StartChord::Major, "0", 4);
-    }
-
-    CASE("A and B repeat from gate 7") {
-        for (char dir : { '+', '-' }) {
-            for (Grid grid : { Grid::Chromatic, Grid::Major, Grid::Minor, Grid::Dorian, Grid::Phrygian }) {
+    CASE("P L R repeats from gate 7 and returns home") {
+        for (Grid grid : { Grid::Chromatic, Grid::Major, Grid::Minor, Grid::Dorian, Grid::Phrygian }) {
+            for (StartChord start : { StartChord::Major, StartChord::Minor }) {
                 Tonnetz t;
-                t.reset(grid, StartChord::Major);
+                t.reset(grid, start);
+                bool startMinor = t.isMinor();
                 int first[6];
                 for (int gate = 0; gate < 18; ++gate) {
-                    expectTrue(t.move(parseDirection(dir)));
+                    expectTrue(t.applyMove(parseMove("PLRPLR"[gate % 6]), {}));
                     if (gate < 6) {
                         first[gate] = t.movedNoteSemitones();
                     } else {
@@ -229,7 +197,7 @@ UNIT_TEST("Tonnetz") {
                 // Back at the start chord and position.
                 expectEqual(int(t.i()), 0);
                 expectEqual(int(t.k()), 0);
-                expectFalse(t.isMinor());
+                expectEqual(t.isMinor(), startMinor);
             }
         }
     }
@@ -242,6 +210,21 @@ UNIT_TEST("Tonnetz") {
                 expectValidChord(t);
             }
         }
+    }
+
+    CASE("first gate plays the first move, not the root") {
+        WALK(Grid::Chromatic, StartChord::Major, "P", 3);
+        WALK(Grid::Chromatic, StartChord::Major, "L", -1);
+        WALK(Grid::Chromatic, StartChord::Major, "R", 9);
+        WALK(Grid::Chromatic, StartChord::Major, "N", 0);
+        WALK(Grid::Chromatic, StartChord::Minor, "P", 4);
+        WALK(Grid::Chromatic, StartChord::Minor, "L", 8);
+        WALK(Grid::Chromatic, StartChord::Minor, "R", -2);
+        WALK(Grid::Chromatic, StartChord::Minor, "N", 0);
+        WALK(Grid::Major, StartChord::Major, "P", 9);
+        WALK(Grid::Major, StartChord::Major, "L", 5);
+        WALK(Grid::Major, StartChord::Major, "R", 4);
+        WALK(Grid::Major, StartChord::Major, "N", 0);
     }
 
     CASE("3000 random moves from each of the 24 chords stay valid") {
@@ -280,7 +263,7 @@ UNIT_TEST("Tonnetz") {
             Tonnetz t;
             t.reset(grid, StartChord::Major);
             for (int n = 0; n < 3000; ++n) {
-                t.move(Direction(rng.next() % 3));
+                t.applyMove(Tonnetz::Move(rng.next() % 3), {});
                 int pc = Tonnetz::floorMod(t.movedNoteSemitones(), 12);
                 bool inScale = false;
                 for (int d = 0; d < 7; ++d) {
@@ -292,23 +275,21 @@ UNIT_TEST("Tonnetz") {
     }
 
     CASE("edge uses octave and transpose offset") {
-        // From C major, + plays Eb (3). With the root 58 semitones up, that
-        // passes +5 V and is refused; the note and last move stay.
+        // From C major, P plays Eb (3). With the root 58 semitones up, that
+        // passes +5 V and is refused; the note stays.
         Tonnetz t;
         t.reset(Grid::Chromatic, StartChord::Major);
-        expectFalse(t.move(Direction::Plus, 58));
+        expectFalse(t.applyMove(Tonnetz::Move::P, Tonnetz::Offset(58)));
         expectEqual(t.movedNoteSemitones(), 0);
-        expectEqual(int(t.lastMove()), int(Tonnetz::Move::R));
-        // 0 plays A (9): refused at offset 52, allowed at 51.
-        expectFalse(t.move(Direction::Back, 52));
-        expectTrue(t.move(Direction::Back, 51));
+        // R plays A (9): refused at offset 52, allowed at 51.
+        expectFalse(t.applyMove(Tonnetz::Move::R, Tonnetz::Offset(52)));
+        expectTrue(t.applyMove(Tonnetz::Move::R, Tonnetz::Offset(51)));
         expectEqual(t.movedNoteSemitones(), 9);
-        // - from the start plays B (-1): refused 60 below.
+        // L from the start plays B (-1): refused 60 below.
         t.reset(Grid::Chromatic, StartChord::Major);
-        expectFalse(t.move(Direction::Minus, -60));
-        expectTrue(t.move(Direction::Minus, -59));
+        expectFalse(t.applyMove(Tonnetz::Move::L, Tonnetz::Offset(-60)));
+        expectTrue(t.applyMove(Tonnetz::Move::L, Tonnetz::Offset(-59)));
     }
-
 
     CASE("fold moves the chord by the fewest whole octaves into +-5 V, onto its grid spots") {
         Rng rng = { 1234 };
@@ -317,7 +298,7 @@ UNIT_TEST("Tonnetz") {
                 Tonnetz t;
                 t.reset(Grid(g), StartChord(run % 2));
                 for (int n = int(rng.next() % 60); n > 0; --n) {
-                    t.move(Direction(rng.next() % 3));
+                    t.applyMove(Tonnetz::Move(rng.next() % 3), {});
                 }
                 Tonnetz::Offset offset = { int(rng.next() % 301) - 150, int(rng.next() % 61) - 30 };
                 Tonnetz before = t;
@@ -342,7 +323,6 @@ UNIT_TEST("Tonnetz") {
                 } else if (octaves > 0) {
                     expectTrue(lowest - 12 < -Tonnetz::EdgeSemitones, "folded up too far");
                 }
-                expectEqual(int(t.lastMove()), int(before.lastMove()), "fold must keep the last move");
                 expectEqual(t.isMinor(), before.isMinor(), "fold must keep the shape");
                 expectEqual(t.movedRole(), before.movedRole(), "fold must keep the moved role");
                 expectValidChord(t);
@@ -387,7 +367,7 @@ UNIT_TEST("Tonnetz") {
                 Tonnetz t;
                 t.reset(Grid(g), StartChord(run % 2));
                 for (int n = int(rng.next() % 40); n > 0; --n) {
-                    t.move(Direction(rng.next() % 3));
+                    t.applyMove(Tonnetz::Move(rng.next() % 3), {});
                 }
                 int down = int(rng.next() % 3), up = int(rng.next() % 3);
                 auto offset = Tonnetz::makeOffset(Grid(g), int(rng.next() % 12), int(rng.next() % 13) - 6,
@@ -411,8 +391,8 @@ UNIT_TEST("Tonnetz") {
                 // a move that is made stays in the range
                 for (int d = 0; d < 3; ++d) {
                     Tonnetz next = t;
-                    bool can = next.canMove(Direction(d), offset);
-                    expectEqual(next.move(Direction(d), offset), can, "canMove disagrees with move");
+                    bool can = next.canMove(Tonnetz::Move(d), offset);
+                    expectEqual(next.applyMove(Tonnetz::Move(d), offset), can, "canMove disagrees with move");
                     if (can) {
                         int moved = next.outputSemitones(next.movedRole(), offset);
                         expectTrue(moved >= offset.low && moved <= offset.high, "moved note outside the range");

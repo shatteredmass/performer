@@ -56,7 +56,7 @@ public:
     // Tonnetz walk of the active sequence. Only meaningful while the active
     // sequence is in Tonnetz mode.
     const Tonnetz &tonnetz() const { return _tonnetz; }
-    // Counts every move asked for, refused ones included.
+    // Counts every move asked for except None steps, refused ones included.
     uint32_t tonnetzMoveCount() const { return _tonnetzMoveCount; }
     // Counts every return to the start chord.
     uint32_t tonnetzRestartCount() const { return _tonnetzRestartCount; }
@@ -81,13 +81,13 @@ private:
     void tonnetzSync();
     float tonnetzVolts(int role) const;
     // the moves one gate or trigger makes: up to TonnetzDistanceMax
-    int tonnetzPlan(Tonnetz::Direction stepDirection, Tonnetz::Direction *plan);
-    void tonnetzApply(const Tonnetz::Direction *plan, int count);
-    // reads a CV direction source and, for Slope, keeps the reading for the next gate
-    Tonnetz::Direction tonnetzCvDirection();
-    // the direction a CV direction source gives now, without keeping the reading
-    Tonnetz::Direction tonnetzCvDirectionNow() const;
-    Tonnetz::Direction tonnetzCvDirectionFrom(float prevCv, Tonnetz::Direction prevSlope) const;
+    int tonnetzPlan(NoteSequence::StepMove stepMove, NoteSequence::StepMove *plan);
+    void tonnetzApply(const NoteSequence::StepMove *plan, int count);
+    // reads a CV move source and, for Slope, keeps the reading for the next gate
+    NoteSequence::StepMove tonnetzCvMove();
+    // the move a CV move source gives now, without keeping the reading
+    NoteSequence::StepMove tonnetzCvMoveNow() const;
+    NoteSequence::StepMove tonnetzCvMoveFrom(float prevCv) const;
     float tonnetzCvVolts() const;
     bool tonnetzTriggered() const;
     bool tonnetzAdvanceLevel() const;
@@ -130,15 +130,14 @@ private:
     Tonnetz::StartChord _tonnetzStartChord = Tonnetz::StartChord::Major;
     bool _tonnetzActive = false;
     // trigger advance: the source level, whether this track's gate follows it,
-    // and the step pointer used by Direction = Steps
+    // and the step pointer used by Move = Steps
     bool _tonnetzAdvanceHigh = false;
     bool _tonnetzGateLatched = false;   // high from a trigger that moved until the source falls
     NoteSequence::TonnetzAdvance _tonnetzAdvanceSource = NoteSequence::TonnetzAdvance::Sequence;
     bool _tonnetzGateFollows = false;
     SequenceState _tonnetzStepState;
-    // CV Read = Slope: the reading and direction at the previous gate
+    // CV Read = Slope: the reading at the previous gate
     float _tonnetzPrevCv = 0.f;
-    Tonnetz::Direction _tonnetzPrevSlope = Tonnetz::Direction::Plus;
     // the other two notes for extra CV jacks, in semitones from 0 V: as assigned to the
     // latest queued note, and as being output
     int8_t _tonnetzExtraNext[2] = { NoExtra, NoExtra };

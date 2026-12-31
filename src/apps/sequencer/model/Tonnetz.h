@@ -33,14 +33,8 @@ public:
         Last
     };
 
-    // Values match the 2-bit step storage: an untouched step is Back.
-    enum class Direction : uint8_t {
-        Back    = 0,    // the same move again, which undoes the last one
-        Plus    = 1,    // the next move in the order P, L, R
-        Minus   = 2,    // the previous move in the order
-        Last
-    };
-
+    // The three transforms. Steps, the Random source and the CV sources all
+    // program a Move directly.
     enum class Move : uint8_t {
         P,
         L,
@@ -79,11 +73,10 @@ public:
 
     Tonnetz() { reset(Grid::Chromatic, StartChord::Major); }
 
-    // Returns to the start chord at position (0, 0), as if the last move was R.
+    // Returns to the start chord at position (0, 0).
     // The start chord only applies to the Chromatic grid.
     void reset(Grid grid, StartChord startChord) {
         _grid = grid;
-        _lastMove = Move::R;
         _i = 0;
         _k = 0;
         if (grid == Grid::Chromatic) {
@@ -99,17 +92,6 @@ public:
         }
         // Nothing has moved yet: report the root.
         _moved = Root;
-    }
-
-    static Move moveForDirection(Move lastMove, Direction direction) {
-        int last = int(lastMove);
-        switch (direction) {
-        case Direction::Plus:   return Move((last + 1) % 3);
-        case Direction::Minus:  return Move((last + 2) % 3);
-        case Direction::Back:
-        case Direction::Last:   break;
-        }
-        return lastMove;
     }
 
     // Where the sequence root sits for output, and the range notes must stay in.
@@ -148,18 +130,9 @@ public:
         return offset;
     }
 
-    // Makes the move the direction asks for. The move is refused if the moved
-    // note, after the offset, would leave the offset's range. A refused move
-    // changes nothing, including the last move.
+    // Makes the move. The move is refused if the moved note, after the offset,
+    // would leave the offset's range. A refused move changes nothing.
     // Returns true if the move was made.
-    bool move(Direction direction, Offset offset) {
-        return applyMove(moveForDirection(_lastMove, direction), offset);
-    }
-
-    bool move(Direction direction, int offsetSemitones = 0) {
-        return move(direction, Offset { offsetSemitones, 0 });
-    }
-
     bool applyMove(Move move, Offset offset) {
         Tonnetz next = *this;
         next.applyMoveUnchecked(move);
@@ -171,10 +144,10 @@ public:
         return true;
     }
 
-    // Whether move() would make the move.
-    bool canMove(Direction direction, Offset offset) const {
+    // Whether applyMove() would make the move.
+    bool canMove(Move move, Offset offset) const {
         Tonnetz next = *this;
-        return next.move(direction, offset);
+        return next.applyMove(move, offset);
     }
 
     // Output pitch of a role in semitones from 0 V.
@@ -214,7 +187,7 @@ public:
     }
 
     // Moves the chord by whole octaves to the same chord on another part of
-    // the grid. Shape, last move and moved role stay the same.
+    // the grid. Shape and moved role stay the same.
     void shiftOctaves(int octaves) {
         int notes = octaves * (isKeyed() ? 7 : 12);
         for (int role = Root; role <= Top; ++role) {
@@ -234,8 +207,6 @@ public:
 
     // Minor triad (Chromatic) or sixth shape (keyed).
     bool isMinor() const { return _minor; }
-
-    Move lastMove() const { return _lastMove; }
 
     // Stored note value for a role: semitones (Chromatic) or scale steps (keyed).
     int note(int role) const { return _notes[role]; }
@@ -374,7 +345,6 @@ private:
         }
 
         _minor = !_minor;
-        _lastMove = move;
     }
 
     void setNotes(int root, int middle, int top) {
@@ -387,7 +357,6 @@ private:
     int32_t _k;
     int16_t _notes[3];
     Grid _grid;
-    Move _lastMove;
     bool _minor;
     uint8_t _moved;
 };

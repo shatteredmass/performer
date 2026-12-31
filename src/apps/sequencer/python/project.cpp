@@ -563,10 +563,10 @@ void register_project(py::module &m) {
         .def_property("mode", &NoteSequence::mode, &NoteSequence::setMode)
         .def_property("tonnetzGrid", &NoteSequence::tonnetzGrid, &NoteSequence::setTonnetzGrid)
         .def_property("tonnetzStartChord", &NoteSequence::tonnetzStartChord, &NoteSequence::setTonnetzStartChord)
-        .def_property("tonnetzDirectionSource", &NoteSequence::tonnetzDirectionSource, &NoteSequence::setTonnetzDirectionSource)
+        .def_property("tonnetzMoveSource", &NoteSequence::tonnetzMoveSource, &NoteSequence::setTonnetzMoveSource)
         .def_property("tonnetzDistance", &NoteSequence::tonnetzDistance, &NoteSequence::setTonnetzDistance)
         .def_property("tonnetzCvRead", &NoteSequence::tonnetzCvRead, &NoteSequence::setTonnetzCvRead)
-        .def_property("tonnetzZeroZone", &NoteSequence::tonnetzZeroZone, &NoteSequence::setTonnetzZeroZone)
+        .def_property("tonnetzBuffer", &NoteSequence::tonnetzBuffer, &NoteSequence::setTonnetzBuffer)
         .def_property("tonnetzHomeOctave", &NoteSequence::tonnetzHomeOctave, &NoteSequence::setTonnetzHomeOctave)
         .def_property("tonnetzRangeDown", &NoteSequence::tonnetzRangeDown, &NoteSequence::setTonnetzRangeDown)
         .def_property("tonnetzRangeUp", &NoteSequence::tonnetzRangeUp, &NoteSequence::setTonnetzRangeUp)
@@ -598,7 +598,7 @@ void register_project(py::module &m) {
         .value("NoteVariationRange", NoteSequence::Layer::NoteVariationRange)
         .value("NoteVariationProbability", NoteSequence::Layer::NoteVariationProbability)
         .value("Condition", NoteSequence::Layer::Condition)
-        .value("TonnetzDirection", NoteSequence::Layer::TonnetzDirection)
+        .value("TonnetzMove", NoteSequence::Layer::TonnetzMove)
         .export_values()
     ;
 
@@ -621,16 +621,16 @@ void register_project(py::module &m) {
         .value("Minor", Tonnetz::StartChord::Minor)
     ;
 
-    py::enum_<NoteSequence::TonnetzDirectionSource> tonnetzDirectionSource(noteSequence, "TonnetzDirectionSource");
-    tonnetzDirectionSource.value("Steps", NoteSequence::TonnetzDirectionSource::Steps);
-    tonnetzDirectionSource.value("Random", NoteSequence::TonnetzDirectionSource::Random);
+    py::enum_<NoteSequence::TonnetzMoveSource> tonnetzMoveSource(noteSequence, "TonnetzMoveSource");
+    tonnetzMoveSource.value("Steps", NoteSequence::TonnetzMoveSource::Steps);
+    tonnetzMoveSource.value("Random", NoteSequence::TonnetzMoveSource::Random);
     for (int i = 0; i < 4; ++i) {
         static const char *names[] = { "CvIn1", "CvIn2", "CvIn3", "CvIn4" };
-        tonnetzDirectionSource.value(names[i], NoteSequence::TonnetzDirectionSource(int(NoteSequence::TonnetzDirectionSource::CvIn1) + i));
+        tonnetzMoveSource.value(names[i], NoteSequence::TonnetzMoveSource(int(NoteSequence::TonnetzMoveSource::CvIn1) + i));
     }
     for (int i = 0; i < 8; ++i) {
         static const char *names[] = { "CvOut1", "CvOut2", "CvOut3", "CvOut4", "CvOut5", "CvOut6", "CvOut7", "CvOut8" };
-        tonnetzDirectionSource.value(names[i], NoteSequence::TonnetzDirectionSource(int(NoteSequence::TonnetzDirectionSource::CvOut1) + i));
+        tonnetzMoveSource.value(names[i], NoteSequence::TonnetzMoveSource(int(NoteSequence::TonnetzMoveSource::CvOut1) + i));
     }
 
     py::enum_<NoteSequence::TonnetzCvRead>(noteSequence, "TonnetzCvRead")
@@ -664,7 +664,7 @@ void register_project(py::module &m) {
         .def_property("noteVariationRange", &NoteSequence::Step::noteVariationRange, &NoteSequence::Step::setNoteVariationRange)
         .def_property("noteVariationProbability", &NoteSequence::Step::noteVariationProbability, &NoteSequence::Step::setNoteVariationProbability)
         .def_property("condition", &NoteSequence::Step::condition, &NoteSequence::Step::setCondition)
-        .def_property("tonnetzDirection", &NoteSequence::Step::tonnetzDirectionValue, &NoteSequence::Step::setTonnetzDirectionValue)
+        .def_property("tonnetzMove", &NoteSequence::Step::tonnetzMoveValue, &NoteSequence::Step::setTonnetzMoveValue)
         .def("clear", &NoteSequence::Step::clear)
     ;
 

@@ -37,7 +37,7 @@ struct Shadow {
     uint32_t lastModeChangeTick = 0;   // engine tick: a stopped transport keeps old notes queued
     bool wasTonnetz = false;
     float prevCv = 0.f;             // CV Read = Slope
-    Dir prevSlope = Dir::Plus;
+    StepMove prevSlope = StepMove::P;
     bool slopeKnown = true;         // false after a Slope reading of a CV Out, which the fuzz cannot see
     bool inexactSince = false;      // the walk followed Random or CV Out at lastInexactTick
     uint32_t lastInexactTick = 0;
@@ -109,7 +109,7 @@ private:
             st.setLengthVariationProbability(int(pick(0, 7)));
             st.setNote(int(pick(0, 48)) - 24);
             st.setCondition(chance(85) ? Types::Condition::Off : Types::Condition(pick(0, int(Types::Condition::Last) - 1)));
-            st.setTonnetzDirectionValue(int(pick(0, 2)) - 1);
+            st.setTonnetzMoveValue(int(pick(0, 3)));
         }
     }
 
@@ -137,14 +137,14 @@ private:
     }
 
     void randomizeStage3(NoteSequence &s) {
-        using Source = NoteSequence::TonnetzDirectionSource;
+        using Source = NoteSequence::TonnetzMoveSource;
         using Advance = NoteSequence::TonnetzAdvance;
         int r = int(pick(0, 99));
-        s.setTonnetzDirectionSource(r < 45 ? Source::Steps : r < 60 ? Source::Random :
+        s.setTonnetzMoveSource(r < 45 ? Source::Steps : r < 60 ? Source::Random :
                                     r < 85 ? Source(int(Source::CvIn1) + pick(0, 3)) : Source(int(Source::CvOut1) + pick(0, 7)));
         s.setTonnetzDistance(int(pick(1, NoteSequence::TonnetzDistanceMax)));
         s.setTonnetzCvRead(NoteSequence::TonnetzCvRead(pick(0, 1)));
-        s.setTonnetzZeroZone(int(pick(0, 31)));
+        s.setTonnetzBuffer(int(pick(0, 31)));
         r = int(pick(0, 99));
         auto advance = r < 65 ? Advance::Sequence : r < 85 ? Advance(int(Advance::CvIn1) + pick(0, 3)) : Advance(int(Advance::Track1) + pick(0, 7));
         // the UI never offers a track its own gate
@@ -273,7 +273,7 @@ private:
         case 12:
         case 13:
             for (int n = int(pick(1, 6)); n > 0; --n) {
-                seq.step(int(pick(0, 15))).setTonnetzDirectionValue(int(pick(0, 2)) - 1);
+                seq.step(int(pick(0, 15))).setTonnetzMoveValue(int(pick(0, 3)));
             }
             break;
         case 14:
@@ -346,14 +346,14 @@ private:
     }
 
     static bool sameWalk(const Tonnetz &a, const Tonnetz &b) {
-        return a.grid() == b.grid() && a.isMinor() == b.isMinor() && a.lastMove() == b.lastMove() &&
+        return a.grid() == b.grid() && a.isMinor() == b.isMinor() &&
             a.i() == b.i() && a.k() == b.k() && a.movedRole() == b.movedRole() &&
             a.note(0) == b.note(0) && a.note(1) == b.note(1) && a.note(2) == b.note(2);
     }
 
     static void describe(const char *label, const Tonnetz &t) {
-        std::printf("      %s grid %d minor %d last %d pos (%d,%d) moved %d notes %d %d %d\n", label,
-            int(t.grid()), t.isMinor(), int(t.lastMove()), int(t.i()), int(t.k()), t.movedRole(), t.note(0), t.note(1), t.note(2));
+        std::printf("      %s grid %d minor %d pos (%d,%d) moved %d notes %d %d %d\n", label,
+            int(t.grid()), t.isMinor(), int(t.i()), int(t.k()), t.movedRole(), t.note(0), t.note(1), t.note(2));
     }
 
     void check() {
@@ -401,7 +401,7 @@ private:
                 CHECK(e.tonnetz().grid() == seq.tonnetzGrid(), "seed %u track %d: restarted on grid %d, sequence grid %d", _seed, t, int(e.tonnetz().grid()), int(seq.tonnetzGrid()));
                 sh.walk.reset(seq.tonnetzGrid(), seq.tonnetzStartChord());
                 sh.prevCv = 0.f;
-                sh.prevSlope = Dir::Plus;
+                sh.prevSlope = StepMove::P;
                 sh.slopeKnown = true;
                 sh.restarts = restarts;
             }
@@ -414,33 +414,33 @@ private:
             int n = int(moves - sh.moves);
             const int movesThisPass = n;
             if (n > 0) {
-                using Source = NoteSequence::TonnetzDirectionSource;
+                using Source = NoteSequence::TonnetzMoveSource;
                 CHECK(seq.isTonnetz(), "seed %u track %d: %d moves in Normal mode", _seed, t, n);
-                auto source = seq.tonnetzDirectionSource();
+                auto source = seq.tonnetzMoveSource();
                 // one gate per pass: up to 4 ratchet hits from the sequence, one rising edge from a trigger
                 int perGate = source == Source::Random ? seq.tonnetzDistance() : 1;
                 CHECK(n <= (triggered(t) ? 1 : 4) * perGate, "seed %u track %d: %d moves in one pass (%s, %d per gate)",
                     _seed, t, n, triggered(t) ? "trigger" : "sequence", perGate);
                 auto offset = offsetFor(t);
                 bool exact = source != Source::Random && source < Source::CvOut1;
-                Dir dir = Dir::Back;
+                StepMove dir = StepMove::None;
                 if (source == Source::Steps) {
-                    dir = seq.step(e.currentStep()).tonnetzDirection();
+                    dir = seq.step(e.currentStep()).tonnetzMove();
                 } else if (exact) {
                     float v = rig.engine().cvInput().channel(int(source) - int(Source::CvIn1));
                     if (seq.tonnetzCvRead() == NoteSequence::TonnetzCvRead::Level) {
-                        float zone = seq.tonnetzZeroZoneVolts();
-                        dir = v > zone ? Dir::Plus : v < -zone ? Dir::Minus : Dir::Back;
+                        float zone = seq.tonnetzBufferVolts();
+                        dir = v > zone ? StepMove::P : v < -zone ? StepMove::L : StepMove::None;
                     } else {
                         if (sh.slopeKnown) {
-                            dir = v > sh.prevCv ? Dir::Plus : v < sh.prevCv ? Dir::Minus : sh.prevSlope;
+                            dir = v > sh.prevCv ? StepMove::P : v < sh.prevCv ? StepMove::L : sh.prevSlope;
                         } else {
                             // the previous reading was a CV Out: find the direction the engine took
                             bool found = false;
-                            for (Dir d : { Dir::Plus, Dir::Minus, Dir::Back }) {
+                            for (StepMove d : { StepMove::P, StepMove::L, StepMove::None }) {
                                 Tonnetz copy = sh.walk;
                                 for (int m = 0; m < n; ++m) {
-                                    copy.move(d, offset);
+                                    copy.applyMove(NoteSequence::toTonnetzMove(d), offset);
                                     copy.fold(offset);
                                 }
                                 if (!found && sameWalk(copy, e.tonnetz())) {
@@ -473,7 +473,7 @@ private:
                     g_stats.moves += moves - sh.moves;
                 }
                 for (int m = 0; m < n; ++m) {
-                    bool moved = sh.walk.move(dir, offset);
+                    bool moved = sh.walk.applyMove(NoteSequence::toTonnetzMove(dir), offset);
                     // the engine folds after each step's moves (one move for these sources)
                     sh.walk.fold(offset);
                     g_stats.refused += moved ? 0 : 1;
@@ -526,7 +526,7 @@ private:
                         seq.tonnetzHomeOctave(), seq.tonnetzRangeDown(), seq.tonnetzRangeUp(), rig.project().track(t).noteTrack().octave());
                 }
                 std::printf("      source %d advance %d cvRead %d step %d moves this pass %d link %d running %d run mode %d\n",
-                    int(seq.tonnetzDirectionSource()), int(seq.tonnetzAdvance()), int(seq.tonnetzCvRead()), e.currentStep(),
+                    int(seq.tonnetzMoveSource()), int(seq.tonnetzAdvance()), int(seq.tonnetzCvRead()), e.currentStep(),
                     movesThisPass, rig.project().track(t).linkTrack(), rig.engine().clockRunning(), int(seq.runMode()));
                 for (const auto &ev : _log) {
                     std::printf("      event t=%u %s\n", ev.first, ev.second.c_str());
@@ -544,7 +544,7 @@ private:
                 CHECK(!active || _lastActivity[t] || movesThisPass > 0, "seed %u track %d t=%u: gate opened with no move", _seed, t, rig.now());
                 if (active && !_lastActivity[t] && movesThisPass == 0) {
                     std::printf("      input %f V, moves %u, restarts %u, mute %d, source %d\n", v, e.tonnetzMoveCount(), e.tonnetzRestartCount(),
-                        int(e.mute()), int(seq.tonnetzDirectionSource()));
+                        int(e.mute()), int(seq.tonnetzMoveSource()));
                     for (const auto &ev : _log) {
                         std::printf("      event t=%u %s\n", ev.first, ev.second.c_str());
                     }
