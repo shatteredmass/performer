@@ -1,0 +1,134 @@
+#include "TonnetzPreview.h"
+
+#include "SequenceUtils.h"
+
+#include "core/utils/Random.h"
+
+#include <climits>
+
+namespace TonnetzPreview {
+
+typedef NoteSequence::TonnetzDirectionSource Source;
+
+// The hits of the step shown: each one's spot and note, starting from the result's walk.
+static void addNext(Result &result, Tonnetz::Direction direction, int hits, const Tonnetz::Offset &offset) {
+    // a range that refuses nothing, to find where a refused move would have gone
+    Tonnetz::Offset unlimited(offset.semitones, offset.steps, INT_MIN / 2, INT_MAX / 2);
+    Tonnetz walk = result.walk;
+    // the walk's played spot, from the result's current spot, in the frame before any fold
+    int32_t pi = 0, pk = 0;
+    for (int hit = 0; hit < hits && result.nextCount < MaxNext; ++hit) {
+        int32_t i0, k0, i1, k1;
+        walk.movedPosition(i0, k0);
+        Tonnetz moved = walk;
+        bool refused = !moved.move(direction, offset);
+        if (refused) {
+            Tonnetz wouldBe = walk;
+            wouldBe.move(direction, unlimited);
+            wouldBe.movedPosition(i1, k1);
+        } else {
+            moved.movedPosition(i1, k1);
+        }
+        int32_t di = pi + i1 - i0;
+        int32_t dk = pk + k1 - k0;
+        auto &next = result.next[result.nextCount++];
+        next.di = int8_t(di);
+        next.dk = int8_t(dk);
+        next.refused = refused;
+        if (!refused) {
+            pi = di;
+            pk = dk;
+            moved.fold(offset);
+            walk = moved;
+        }
+        next.semitones = int8_t(walk.outputSemitones(walk.movedRole(), offset));
+    }
+}
+
+// The hits the engine gives a step with a gate: its ratchet, cut short by its length, with
+// retrigger probability and length variation ignored.
+static int stepHits(const Input &input, const NoteSequence::Step &step) {
+    if (input.triggerAdvance) {
+        return 1;
+    }
+    int length = NoteSequence::Length::clamp(step.length() + input.lengthBias) + 1;
+    uint32_t stepLength = (input.divisor * length) / NoteSequence::Length::Range;
+    return SequenceUtils::ratchetHits(step.retrigger() + 1, input.divisor, stepLength);
+}
+
+Result compute(const Input &input) {
+    const auto &sequence = *input.sequence;
+    const auto &offset = input.offset;
+    auto source = sequence.tonnetzDirectionSource();
+
+    Result result;
+    result.walk = input.walk;
+    result.trail = input.trail;
+    result.offset = offset;
+
+    auto directionOf = [&] (const NoteSequence::Step &step) {
+        return source == Source::Steps ? step.tonnetzDirection() : input.cvDirection;
+    };
+    auto show = [&] (int stepIndex) {
+        const auto &step = sequence.step(stepIndex);
+        result.step = stepIndex;
+        if (!input.triggerAdvance && !step.gate()) {
+            result.status = Status::NoGate;
+            return;
+        }
+        addNext(result, directionOf(step), stepHits(input, step), offset);
+        result.status = Status::Ok;
+    };
+
+    // a random direction can't be known
+    if (source == Source::Random) {
+        return result;
+    }
+
+    // triggers with a CV direction leave the step pointer alone: the next trigger moves by the CV
+    if (input.triggerAdvance && source != Source::Steps) {
+        addNext(result, input.cvDirection, 1, offset);
+        result.status = Status::Ok;
+        return result;
+    }
+
+    int firstStep = sequence.firstStep();
+    int lastStep = sequence.lastStep();
+    auto runMode = sequence.runMode();
+
+    // a random run order: the next step can't be known, and a held step is shown from the walk now
+    if (runMode == Types::RunMode::Random || runMode == Types::RunMode::RandomWalk) {
+        if (input.target >= firstStep && input.target <= lastStep) {
+            show(input.target);
+        }
+        return result;
+    }
+
+    // step through in run order, making the moves of the steps in between
+    SequenceState state = input.state;
+    Random rng;
+    int limit = 2 * (lastStep - firstStep + 1) + 1;
+    for (int n = 0; n < limit; ++n) {
+        state.advanceFree(runMode, firstStep, lastStep, rng);
+        int stepIndex = SequenceUtils::rotateStep(state.step(), firstStep, lastStep, input.rotate);
+        const auto &step = sequence.step(stepIndex);
+        bool moves = input.triggerAdvance || step.gate();
+        if (input.target < 0 ? moves : stepIndex == input.target) {
+            show(stepIndex);
+            return result;
+        }
+        if (moves) {
+            auto direction = directionOf(step);
+            for (int hit = stepHits(input, step); hit > 0; --hit) {
+                result.trail.play(result.walk, &direction, 1, offset);
+            }
+        }
+    }
+
+    // no step moves, or the step is outside the loop
+    result.walk = input.walk;
+    result.trail = input.trail;
+    return result;
+}
+
+} // namespace TonnetzPreview

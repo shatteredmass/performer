@@ -1638,6 +1638,503 @@ static void testNormalModeIgnoresTonnetzFields() {
     }
 }
 
+//----------------------------------------
+// Walk View: the Trail and the Preview
+//----------------------------------------
+
+struct Spot {
+    int32_t i, k;
+    bool operator==(const Spot &o) const { return i == o.i && k == o.k; }
+};
+
+static Spot playedSpot(const Tonnetz &t) {
+    Spot s;
+    t.rolePosition(t.movedRole(), s.i, s.k);
+    return s;
+}
+
+// The engine's Trail as absolute spots, newest first.
+static std::vector<Spot> engineTrail(NoteTrackEngine &e) {
+    std::vector<Spot> spots;
+    Spot current = playedSpot(e.tonnetz());
+    const auto &trail = e.tonnetzTrail();
+    for (int n = 0; n < trail.count(); ++n) {
+        spots.push_back({ current.i + trail.di(n), current.k + trail.dk(n) });
+    }
+    return spots;
+}
+
+static void testTrailFollowsPlayedNotes() {
+    g_case = "the Trail holds the 6 spots played before the current one, newest first, refused moves skipped";
+    // + - climbs, so range 0 / 0 refuses some moves; step 6 is a 3-hit ratchet
+    const char *dirs = "+-+0+-++-0+-+-+-";
+    Rig rig(tonnetzTrack([&] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        setDirections(s, dirs);
+        s.setTonnetzRangeDown(0);
+        s.setTonnetzRangeUp(0);
+        s.step(5).setRetrigger(2);
+        s.step(5).setLength(NoteSequence::Length::Max);
+    }));
+    auto &e = noteEngine(rig);
+
+    // the spots a model walk plays, every hit included
+    auto expectedTrail = [&] (int steps) {
+        Tonnetz model;
+        model.reset(Grid::Chromatic, StartChord::Major);
+        auto offset = e.tonnetzOffset();
+        std::vector<Spot> played = { playedSpot(model) };
+        for (int step = 0; step < steps; ++step) {
+            for (int hit = 0; hit < (step == 5 ? 3 : 1); ++hit) {
+                if (model.move(dirFromChar(dirs[step]), offset)) {
+                    played.push_back(playedSpot(model));
+                }
+            }
+        }
+        std::vector<Spot> trail;
+        for (int n = int(played.size()) - 2; n >= 0 && trail.size() < TonnetzTrail::Size; --n) {
+            trail.push_back(played[n]);
+        }
+        return trail;
+    };
+
+    rig.engine().clockStart();
+    for (int steps : { 1, 3, 6, 9, 16 }) {
+        rig.run(steps * StepMs - 10 - (rig.now() - 1));
+        auto expected = expectedTrail(steps);
+        auto trail = engineTrail(e);
+        bool same = trail.size() == expected.size();
+        for (size_t n = 0; same && n < trail.size(); ++n) {
+            same = trail[n] == expected[n];
+        }
+        CHECK(same, "after %d steps: Trail of %d spots, expected %d, or the spots differ", steps, int(trail.size()), int(expected.size()));
+    }
+
+    g_case = "Play clears the Trail";
+    rig.engine().clockStart();
+    rig.run(2);
+    CHECK(e.tonnetzTrail().count() == 0, "Trail of %d after Play", e.tonnetzTrail().count());
+}
+
+// What the engine played in one step: the step, every hit's note, and the note and Trail just
+// before the step.
+struct StepRecord {
+    int step = -1;
+    std::vector<int> notes;
+    int noteBefore = 0;
+    TonnetzTrail trailBefore;
+};
+
+static bool sameTrail(const TonnetzTrail &a, const TonnetzTrail &b) {
+    bool same = a.count() == b.count();
+    for (int n = 0; same && n < a.count(); ++n) {
+        same = a.di(n) == b.di(n) && a.dk(n) == b.dk(n);
+    }
+    return same;
+}
+
+static int playedNote(NoteTrackEngine &e) {
+    return e.tonnetz().outputSemitones(e.tonnetz().movedRole(), e.tonnetzOffset());
+}
+
+// Records each step, Gate Advance. Starts the transport, so steps line up with the start;
+// call snapshot after the given number of steps, halfway through a step.
+static std::vector<StepRecord> recordSteps(Rig &rig, int steps, int snapshotAfter, std::function<void()> snapshot) {
+    auto &e = noteEngine(rig);
+    std::vector<StepRecord> records;
+    int t0 = -1;
+    bool lastGate = false;
+    int prevNote = playedNote(e);
+    TonnetzTrail prevTrail = e.tonnetzTrail();
+    rig.onPass([&] () {
+        int now = int(rig.now()) - 1;   // the time this pass ran at
+        if (t0 < 0 && e.currentStep() >= 0) {
+            t0 = now;
+        }
+        if (t0 >= 0) {
+            // steps start every StepMs; a few ms early, so a step a ms late still lands in its own
+            size_t window = size_t((now - t0 + 3) / StepMs);
+            if (window >= records.size()) {
+                records.resize(window + 1);
+                records[window].noteBefore = prevNote;
+                records[window].trailBefore = prevTrail;
+            }
+            auto &record = records[window];
+            record.step = e.currentStep();
+            bool gate = e.gateOutput(0);
+            if (gate && !lastGate) {
+                record.notes.push_back(semitonesFromVolts(e.cvOutput(0)));
+            }
+            lastGate = gate;
+        }
+        prevNote = playedNote(e);
+        prevTrail = e.tonnetzTrail();
+    });
+    if (snapshotAfter < 0) {
+        snapshot();
+    }
+    rig.engine().clockStart();
+    if (snapshotAfter >= 0) {
+        while (t0 < 0) {
+            rig.run(1);
+        }
+        rig.run(snapshotAfter * StepMs + StepMs / 2 - 1);
+        snapshot();
+    }
+    rig.run((steps - std::max(snapshotAfter, 0)) * StepMs);
+    rig.onPass(nullptr);
+    return records;
+}
+
+// Checks a Preview's Next Notes against what a step played.
+static bool sameAsPlayed(const TonnetzPreview::Result &preview, const StepRecord &record, std::string &why) {
+    if (preview.status == TonnetzPreview::Status::NoGate) {
+        why = "no gate, but it played " + std::to_string(record.notes.size()) + " notes";
+        return record.notes.empty();
+    }
+    if (preview.status != TonnetzPreview::Status::Ok) {
+        why = "status unknown";
+        return false;
+    }
+    std::vector<int> expected;
+    for (int n = 0; n < preview.nextCount; ++n) {
+        expected.push_back(preview.next[n].semitones);
+    }
+    why = "Next Notes " + notesToString(expected) + ", played " + notesToString(record.notes);
+    if (expected != record.notes) {
+        return false;
+    }
+    int previous = record.noteBefore;
+    for (int n = 0; n < preview.nextCount; ++n) {
+        bool repeated = record.notes[n] == previous;
+        if (preview.next[n].refused != repeated) {
+            why += ", hit " + std::to_string(n + 1) + (repeated ? " repeated but was not refused" : " refused but did not repeat");
+            return false;
+        }
+        previous = record.notes[n];
+    }
+    return true;
+}
+
+static void testPreviewMatchesPlayedGateAdvance() {
+    static const Types::RunMode modes[] = { Types::RunMode::Forward, Types::RunMode::Backward, Types::RunMode::Pendulum, Types::RunMode::PingPong };
+    for (auto mode : modes) {
+        for (Grid grid : { Grid::Chromatic, Grid::Dorian }) {
+            for (bool narrow : { false, true }) {
+                for (int rotate : { 0, 3 }) {
+                    // stopped, or playing on the way up and on the way down the 8-step loop
+                    for (int snapshotAfter : { -1, 5, 11 }) {
+                        bool stopped = snapshotAfter < 0;
+                        char name[160];
+                        std::snprintf(name, sizeof(name), "Preview = what plays, Gate Advance: %s, %s, %s range, rotate %d, %s %d steps",
+                            Types::runModeName(mode), Tonnetz::gridName(grid), narrow ? "narrow" : "full", rotate,
+                            stopped ? "stopped" : "playing", snapshotAfter);
+                        g_case = name;
+                        Rig rig(tonnetzTrack([&] (NoteSequence &s, Project &p) {
+                            setAllGates(s);
+                            // + - climbs, for the narrow range to refuse
+                            setDirections(s, "+-+0+-+-+0");
+                            s.setFirstStep(1);
+                            s.setLastStep(8);
+                            s.setRunMode(mode);
+                            s.setTonnetzGrid(grid);
+                            s.setTonnetzRangeDown(0);
+                            s.setTonnetzRangeUp(narrow ? 0 : 2);
+                            s.step(3).setGate(false);
+                            s.step(7).setGate(false);
+                            // a 3-hit ratchet, and a 4-hit one the step length cuts to 3
+                            s.step(5).setRetrigger(2);
+                            s.step(5).setLength(NoteSequence::Length::Max);
+                            s.step(2).setRetrigger(3);
+                            p.track(0).noteTrack().setRotate(rotate);
+                        }));
+                        auto &e = noteEngine(rig);
+                        if (stopped) {
+                            // play a while and stop with the Play button
+                            rig.engine().clockStart();
+                            rig.run(5 * StepMs);
+                            rig.engine().clockReset();
+                            rig.run(20);
+                        }
+                        TonnetzPreview::Result live;
+                        std::vector<TonnetzPreview::Result> previews(CONFIG_STEP_COUNT);
+                        auto records = recordSteps(rig, 24, snapshotAfter, [&] () {
+                            live = e.tonnetzPreview();
+                            for (int n = 0; n < CONFIG_STEP_COUNT; ++n) {
+                                previews[n] = e.tonnetzPreview(n);
+                            }
+                        });
+                        size_t from = stopped ? 0 : snapshotAfter + 1;
+                        for (int n = 0; n < CONFIG_STEP_COUNT; ++n) {
+                            const auto &preview = previews[n];
+                            size_t w = from;
+                            while (w < records.size() && records[w].step != n) {
+                                ++w;
+                            }
+                            if (n < 1 || n > 8) {
+                                continue;
+                            }
+                            if (w == records.size()) {
+                                CHECK(false, "step %d never played", n + 1);
+                                continue;
+                            }
+                            const auto &record = records[w];
+                            std::string why;
+                            CHECK(sameAsPlayed(preview, record, why), "step %d: %s", n + 1, why.c_str());
+                            int current = preview.walk.outputSemitones(preview.walk.movedRole(), e.tonnetzOffset());
+                            CHECK(current == record.noteBefore, "step %d: current note %d, but %d played before it", n + 1, current, record.noteBefore);
+                            CHECK(sameTrail(preview.trail, record.trailBefore), "step %d: Trail differs from the engine's before the step", n + 1);
+                        }
+
+                        // Live: the next step that moves
+                        size_t w = from;
+                        while (w < records.size() && records[w].notes.empty()) {
+                            ++w;
+                        }
+                        std::string why;
+                        CHECK(w < records.size() && sameAsPlayed(live, records[w], why), "Live Next Notes: %s", why.c_str());
+                        CHECK(w < records.size() && live.step == records[w].step, "Live Next Note from step %d, played step %d",
+                            live.step + 1, w < records.size() ? records[w].step + 1 : 0);
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void testPreviewWhilePaused() {
+    g_case = "paused: the Live view shows where Continue resumes";
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        setDirections(s, "+-+0+-++-0+-+-+-");
+        s.step(6).setGate(false);
+        s.step(7).setRetrigger(2);
+        s.step(7).setLength(NoteSequence::Length::Max);
+    }));
+    auto &e = noteEngine(rig);
+    Watch w;
+    rig.onPass([&] () { w.pass(rig); });
+    rig.engine().clockStart();
+    rig.run(5 * StepMs + StepMs / 2);
+    rig.engine().clockStop();
+    rig.run(20);
+    auto live = e.tonnetzPreview();
+    StepRecord record;
+    record.noteBefore = playedNote(e);
+    w.clear();
+    rig.engine().clockContinue();
+    rig.run(2 * StepMs + StepMs / 2);
+    record.notes = w.notes;
+    record.notes.resize(std::min<size_t>(record.notes.size(), live.nextCount));
+    std::string why;
+    CHECK(sameAsPlayed(live, record, why), "%s", why.c_str());
+    CHECK(live.trail.count() > 0, "Trail of %d while paused", live.trail.count());
+}
+
+static void testPreviewMatchesPlayedTriggerAdvance() {
+    static const Types::RunMode modes[] = { Types::RunMode::Forward, Types::RunMode::Backward, Types::RunMode::Pendulum, Types::RunMode::PingPong };
+    for (auto mode : modes) {
+        for (Grid grid : { Grid::Chromatic, Grid::Major }) {
+            for (bool narrow : { false, true }) {
+                for (int rotate : { 0, 5 }) {
+                    char name[160];
+                    std::snprintf(name, sizeof(name), "Preview = what plays, trigger Advance, transport stopped: %s, %s, %s range, rotate %d",
+                        Types::runModeName(mode), Tonnetz::gridName(grid), narrow ? "narrow" : "full", rotate);
+                    g_case = name;
+                    Rig rig(tonnetzTrack([&] (NoteSequence &s, Project &p) {
+                        setAllGates(s);
+                        setDirections(s, "+-+0+-+-+0");
+                        s.setFirstStep(1);
+                        s.setLastStep(8);
+                        s.setRunMode(mode);
+                        s.setTonnetzGrid(grid);
+                        s.setTonnetzRangeDown(0);
+                        s.setTonnetzRangeUp(narrow ? 0 : 2);
+                        // gates and ratchets don't matter to triggers
+                        s.step(3).setGate(false);
+                        s.step(5).setRetrigger(2);
+                        s.setTonnetzAdvance(Advance::CvIn2);
+                        p.track(0).noteTrack().setRotate(rotate);
+                    }));
+                    auto &e = noteEngine(rig);
+                    rig.run(20);
+                    for (int n = 0; n < 5; ++n) {
+                        pulse(rig, 1);
+                    }
+                    auto live = e.tonnetzPreview();
+                    std::vector<TonnetzPreview::Result> previews(CONFIG_STEP_COUNT);
+                    for (int n = 0; n < CONFIG_STEP_COUNT; ++n) {
+                        previews[n] = e.tonnetzPreview(n);
+                    }
+                    std::vector<StepRecord> records;
+                    for (int n = 0; n < 18; ++n) {
+                        StepRecord record;
+                        record.noteBefore = playedNote(e);
+                        record.trailBefore = e.tonnetzTrail();
+                        pulse(rig, 1);
+                        record.step = e.currentStep();
+                        record.notes.push_back(playedNote(e));
+                        records.push_back(record);
+                    }
+                    std::string why;
+                    CHECK(sameAsPlayed(live, records[0], why), "Live: %s", why.c_str());
+                    CHECK(live.step == records[0].step, "Live Next Note from step %d, played step %d", live.step + 1, records[0].step + 1);
+                    for (int n = 1; n <= 8; ++n) {
+                        size_t w = 0;
+                        while (w < records.size() && records[w].step != n) {
+                            ++w;
+                        }
+                        if (w == records.size()) {
+                            CHECK(false, "step %d never played", n + 1);
+                            continue;
+                        }
+                        const auto &preview = previews[n];
+                        CHECK(sameAsPlayed(preview, records[w], why), "step %d: %s", n + 1, why.c_str());
+                        int current = preview.walk.outputSemitones(preview.walk.movedRole(), e.tonnetzOffset());
+                        CHECK(current == records[w].noteBefore, "step %d: current note %d, but %d played before it", n + 1, current, records[w].noteBefore);
+                        CHECK(sameTrail(preview.trail, records[w].trailBefore), "step %d: Trail differs from the engine's before the step", n + 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void testPreviewCvDirection() {
+    for (auto read : { NoteSequence::TonnetzCvRead::Level, NoteSequence::TonnetzCvRead::Slope }) {
+        g_case = read == NoteSequence::TonnetzCvRead::Level ?
+            "CV Level: the Live Next Note follows the voltage held, and matches the move the engine makes" :
+            "CV Slope: the Live Next Note compares with the reading at the last gate, and matches the move the engine makes";
+        Rig rig(tonnetzTrack([&] (NoteSequence &s, Project &) {
+            setAllGates(s);
+            s.setTonnetzDirectionSource(Source::CvIn1);
+            s.setTonnetzCvRead(read);
+            s.step(2).setRetrigger(1);
+        }));
+        auto &e = noteEngine(rig);
+        const std::vector<float> volts = { 2.f, 2.f, -2.f, 0.f, 0.f, 3.f, -1.f, -1.f, 2.f, 0.1f };
+        Watch w;
+        rig.onPass([&] () { w.pass(rig); });
+        rig.setCv(0, volts[0]);
+        rig.run(5);
+        rig.engine().clockStart();
+        while (e.currentStep() < 0) {
+            rig.run(1);
+        }
+        // three quarters through each step, set the voltage for the next and look
+        rig.run(StepMs * 3 / 4);
+        for (size_t n = 1; n < volts.size(); ++n) {
+            rig.setCv(0, volts[n]);
+            rig.run(2);
+            auto view = e.tonnetzPreview();
+            StepRecord record;
+            record.noteBefore = playedNote(e);
+            w.clear();
+            rig.run(StepMs - 2);
+            record.notes = w.notes;
+            std::string why;
+            CHECK(sameAsPlayed(view, record, why), "step %d at %.1f V: %s", int(n) + 1, volts[n], why.c_str());
+        }
+    }
+}
+
+static void testPreviewUnknown() {
+    g_case = "Random direction: no Next Note, but the walk and Trail as they are";
+    for (bool trigger : { false, true }) {
+        Rig rig(tonnetzTrack([&] (NoteSequence &s, Project &) {
+            setAllGates(s);
+            s.setTonnetzDirectionSource(Source::Random);
+            if (trigger) {
+                s.setTonnetzAdvance(Advance::CvIn2);
+            }
+        }));
+        auto &e = noteEngine(rig);
+        if (trigger) {
+            for (int n = 0; n < 8; ++n) {
+                pulse(rig, 1);
+            }
+        } else {
+            Watch w;
+            play(rig, w, 8);
+        }
+        for (int step : { -1, 0, 5 }) {
+            auto view = e.tonnetzPreview(step);
+            CHECK(view.status == TonnetzPreview::Status::Unknown && view.nextCount == 0, "step %d: a Next Note from a random direction", step + 1);
+            CHECK(sameTrail(view.trail, e.tonnetzTrail()) && view.trail.count() == 6, "step %d: Trail of %d", step + 1, view.trail.count());
+            CHECK(view.walk.i() == e.tonnetz().i() && view.walk.k() == e.tonnetz().k() && view.walk.movedRole() == e.tonnetz().movedRole(),
+                "step %d: not the walk as it is", step + 1);
+        }
+    }
+
+    g_case = "Random run mode: no Live Next Note; a held step shows its moves from the walk now";
+    Rig rig(tonnetzTrack([&] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        setDirections(s, "+-0+-0+-");
+        s.setLastStep(7);
+        s.setRunMode(Types::RunMode::Random);
+        s.step(4).setGate(false);
+    }));
+    auto &e = noteEngine(rig);
+    Watch w;
+    play(rig, w, 6);
+    auto live = e.tonnetzPreview();
+    CHECK(live.status == TonnetzPreview::Status::Unknown && live.nextCount == 0, "a Live Next Note in Random run mode");
+    for (int step = 0; step < 8; ++step) {
+        auto view = e.tonnetzPreview(step);
+        if (step == 4) {
+            CHECK(view.status == TonnetzPreview::Status::NoGate && view.nextCount == 0, "step 5 has no gate");
+            continue;
+        }
+        Tonnetz model = e.tonnetz();
+        model.move(dirFromChar("+-0+-0+-"[step]), e.tonnetzOffset());
+        CHECK(view.status == TonnetzPreview::Status::Ok && view.nextCount == 1 &&
+            view.next[0].semitones == model.outputSemitones(model.movedRole(), e.tonnetzOffset()),
+            "step %d: not the step's move from the walk now", step + 1);
+        CHECK(sameTrail(view.trail, e.tonnetzTrail()), "step %d: Trail moved", step + 1);
+    }
+}
+
+static void testPreviewOfAnotherPattern() {
+    g_case = "editing a pattern that isn't playing: its view starts from its start chord, as the pattern change will";
+    Rig rig([] (Project &p) {
+        auto &a = noteSequence(p, 0, 0);
+        a.setMode(NoteSequence::Mode::Tonnetz);
+        setAllGates(a);
+        setDirections(a, "++++++++++++++++");
+        auto &b = noteSequence(p, 0, 1);
+        b.setMode(NoteSequence::Mode::Tonnetz);
+        b.setTonnetzGrid(Grid::Major);
+        b.setRootNote(2);
+        setAllGates(b);
+        setDirections(b, "+-0++-0-+-0++-0-");
+        b.step(6).setGate(false);
+        b.step(9).setRetrigger(2);
+        b.step(9).setLength(NoteSequence::Length::Max);
+    });
+    auto &e = noteEngine(rig);
+    const auto &b = noteSequence(rig.project(), 0, 1);
+    TonnetzPreview::Result live;
+    std::vector<TonnetzPreview::Result> previews(16);
+    auto records = recordSteps(rig, 24, 4, [&] () {
+        live = e.tonnetzPreview(b);
+        for (int n = 0; n < 16; ++n) {
+            previews[n] = e.tonnetzPreview(b, n);
+        }
+        rig.project().playState().selectTrackPattern(0, 1);
+    });
+    size_t from = 5;
+    std::string why;
+    CHECK(live.trail.count() == 0, "Trail of %d for a pattern not playing", live.trail.count());
+    CHECK(sameAsPlayed(live, records[from], why), "Live: %s", why.c_str());
+    for (int n = 0; n < 16; ++n) {
+        size_t w = from;
+        while (w < records.size() && records[w].step != n) {
+            ++w;
+        }
+        CHECK(w < records.size() && sameAsPlayed(previews[n], records[w], why), "step %d: %s", n + 1, why.c_str());
+    }
+}
+
 int main(int argc, char *argv[]) {
     testDefaults();
     testListModel();
@@ -1686,6 +2183,13 @@ int main(int argc, char *argv[]) {
     testRangeLimitsWalk();
     testRangeFollowsTransposeAndFolds();
     testRangeStepsRefuse();
+    testTrailFollowsPlayedNotes();
+    testPreviewMatchesPlayedGateAdvance();
+    testPreviewWhilePaused();
+    testPreviewMatchesPlayedTriggerAdvance();
+    testPreviewCvDirection();
+    testPreviewUnknown();
+    testPreviewOfAnotherPattern();
 
     std::printf("%s: %d failure(s)\n", g_failures ? "FAILED" : "passed", g_failures);
     return g_failures ? 1 : 0;

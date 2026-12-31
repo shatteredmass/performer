@@ -17,6 +17,7 @@ set(sources
     engine/NoteTrackEngine.cpp
     engine/RoutingEngine.cpp
     engine/SequenceState.cpp
+    engine/TonnetzPreview.cpp
     # engine/generators
     engine/generators/EuclideanGenerator.cpp
     engine/generators/Generator.cpp
@@ -104,6 +105,7 @@ set(sources
     # ui/painters
     ui/painters/SequencePainter.cpp
     ui/painters/SongPainter.cpp
+    ui/painters/TonnetzPainter.cpp
     ui/painters/WindowPainter.cpp
 )
 

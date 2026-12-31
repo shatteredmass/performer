@@ -4,6 +4,7 @@
 
 #include "ui/StepSelection.h"
 #include "ui/model/NoteSequenceListModel.h"
+#include "ui/painters/WalkCamera.h"
 
 #include "engine/generators/SequenceBuilder.h"
 
@@ -37,6 +38,11 @@ private:
 
     void updateMonitorStep();
     void drawDetail(Canvas &canvas, const NoteSequence::Step &step);
+
+    // the Direction layer in Tonnetz mode: steps as two rows of eight, and the Walk View
+    void drawTonnetzDirection(Canvas &canvas);
+    void drawTonnetzSteps(Canvas &canvas, const NoteSequence &sequence, int currentStep);
+    void drawTonnetzWalk(Canvas &canvas, const NoteTrackEngine &trackEngine, const NoteSequence &sequence);
 
     int _monitorTrackIndex = 0; // the track whose step monitoring this page set
 
@@ -80,4 +86,11 @@ private:
     StepSelection<CONFIG_STEP_COUNT> _stepSelection;
 
     Container<NoteSequenceBuilder> _builderContainer;
+
+    // the Walk View frames afresh when the track, sequence, walk start or previewed step changes
+    WalkCamera _walkCamera;
+    int _walkTrackIndex = -1;
+    const NoteSequence *_walkSequence = nullptr;
+    uint32_t _walkRestartCount = 0;
+    int _walkTarget = -1;
 };
