@@ -70,6 +70,15 @@ Result compute(const Input &input) {
     auto moveOf = [&] (const NoteSequence::Step &step) {
         return source == Source::Steps ? step.tonnetzMove() : input.cvMove;
     };
+    // a Home step overrides every move source, but only where the engine reads the steps: always
+    // under Sequence advance, and under trigger advance only when the source is Steps.
+    bool readsStepMoves = source == Source::Steps || !input.triggerAdvance;
+    auto effectiveMove = [&] (const NoteSequence::Step &step) {
+        if (readsStepMoves && step.tonnetzMove() == StepMove::Home) {
+            return StepMove::Home;
+        }
+        return moveOf(step);
+    };
     auto show = [&] (int stepIndex) {
         const auto &step = sequence.step(stepIndex);
         result.step = stepIndex;
@@ -77,32 +86,45 @@ Result compute(const Input &input) {
             result.status = Status::NoGate;
             return;
         }
-        StepMove move = moveOf(step);
+        StepMove move = effectiveMove(step);
         if (move == StepMove::None) {
             result.status = Status::NoMove;
+            return;
+        }
+        if (move == StepMove::Home) {
+            result.status = Status::Home;   // no Next Note: the walk jumps back to the home chord
             return;
         }
         addNext(result, move, stepHits(input, step), offset);
         result.status = Status::Ok;
     };
 
-    // a random move can't be known
+    // a random move can't be known, but a held Home step is deterministic: show it
     if (source == Source::Random) {
+        if (readsStepMoves && input.target >= sequence.firstStep() && input.target <= sequence.lastStep() &&
+            sequence.step(input.target).tonnetzMove() == StepMove::Home) {
+            show(input.target);
+        }
         return result;
     }
 
     // a CV move source gives every step the same move: what the walk does next is the CV move
-    // now. None means the walk rests, so there is no Next Note (Status::NoMove).
+    // now. None means the walk rests, so there is no Next Note (Status::NoMove). A Home step
+    // overrides the CV, so let it fall through to the step walk below.
     if (source != Source::Steps) {
-        if (input.cvMove == StepMove::None) {
-            result.status = Status::NoMove;
-            return result;
-        }
-        // triggers with a CV move leave the step pointer alone: the next trigger moves by the CV
-        if (input.triggerAdvance) {
-            addNext(result, input.cvMove, 1, offset);
-            result.status = Status::Ok;
-            return result;
+        bool targetHome = readsStepMoves && input.target >= 0 &&
+            sequence.step(input.target).tonnetzMove() == StepMove::Home;
+        if (!targetHome) {
+            if (input.cvMove == StepMove::None) {
+                result.status = Status::NoMove;
+                return result;
+            }
+            // triggers with a CV move leave the step pointer alone: the next trigger moves by the CV
+            if (input.triggerAdvance) {
+                addNext(result, input.cvMove, 1, offset);
+                result.status = Status::Ok;
+                return result;
+            }
         }
     }
 
@@ -127,19 +149,26 @@ Result compute(const Input &input) {
         state.advanceFree(runMode, firstStep, lastStep, rng);
         int stepIndex = SequenceUtils::rotateStep(state.step(), firstStep, lastStep, input.rotate);
         const auto &step = sequence.step(stepIndex);
-        StepMove move = moveOf(step);
+        StepMove move = effectiveMove(step);
         bool moves = (input.triggerAdvance || step.gate()) && move != StepMove::None;
         if (input.target < 0 ? moves : stepIndex == input.target) {
             show(stepIndex);
             return result;
         }
         if (moves) {
-            for (int hit = stepHits(input, step); hit > 0; --hit) {
-                // the move is recorded before the fold, so the Trail moves along with the chord
-                Tonnetz before = result.walk;
-                result.walk.applyMove(NoteSequence::toTonnetzMove(move), offset);
-                result.trail.record(before, result.walk);
+            if (move == StepMove::Home) {
+                // start over: reset the walk to the home chord and clear the Trail
+                result.walk.reset(sequence.tonnetzGrid(), sequence.tonnetzStartChord());
                 result.walk.fold(offset);
+                result.trail.clear();
+            } else {
+                for (int hit = stepHits(input, step); hit > 0; --hit) {
+                    // the move is recorded before the fold, so the Trail moves along with the chord
+                    Tonnetz before = result.walk;
+                    result.walk.applyMove(NoteSequence::toTonnetzMove(move), offset);
+                    result.trail.record(before, result.walk);
+                    result.walk.fold(offset);
+                }
             }
         }
     }

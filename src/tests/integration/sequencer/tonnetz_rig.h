@@ -31,11 +31,12 @@ static StepMove moveFromChar(char c) {
     case 'P': return StepMove::P;
     case 'L': return StepMove::L;
     case 'R': return StepMove::R;
+    case 'H': return StepMove::Home;
     default:  return StepMove::None;
     }
 }
 
-// Fills moves from a string of 'P', 'L', 'R' and 'N' (no move), starting at step 0.
+// Fills moves from a string of 'P', 'L', 'R', 'H' (home) and 'N' (no move), starting at step 0.
 static void setMoves(NoteSequence &sequence, const char *moves) {
     for (int i = 0; moves[i] && i < CONFIG_STEP_COUNT; ++i) {
         sequence.step(i).setTonnetzMove(moveFromChar(moves[i]));
@@ -58,7 +59,13 @@ static std::vector<int> referenceWalk(Grid grid, StartChord start, const std::ve
     t.reset(grid, start);
     std::vector<int> notes;
     for (auto move : moves) {
-        t.applyMove(NoteSequence::toTonnetzMove(move), offset);
+        if (move == StepMove::Home) {
+            // Home starts over: back to the home chord (the engine resets and folds)
+            t.reset(grid, start);
+            t.fold(offset);
+        } else {
+            t.applyMove(NoteSequence::toTonnetzMove(move), offset);
+        }
         notes.push_back(t.outputSemitones(t.movedRole(), offset));
     }
     return notes;

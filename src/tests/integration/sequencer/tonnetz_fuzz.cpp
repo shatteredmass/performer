@@ -115,7 +115,8 @@ private:
             st.setLengthVariationProbability(int(pick(0, 7)));
             st.setNote(int(pick(0, 48)) - 24);
             st.setCondition(chance(85) ? Types::Condition::Off : Types::Condition(pick(0, int(Types::Condition::Last) - 1)));
-            st.setTonnetzMoveValue(int(pick(0, 3)));
+            // mostly None/P/L/R; Home now and then so the walk starts over but still moves plenty
+            st.setTonnetzMoveValue(chance(10) ? int(NoteSequence::StepMove::Home) : int(pick(0, 3)));
         }
     }
 
@@ -445,8 +446,15 @@ private:
                     _seed, t, n, triggered(t) ? "trigger" : "sequence", perGate);
                 auto offset = offsetFor(t);
                 bool exact = source != Source::Random && source < Source::CvOut1;
+                // a Home step overrides every source, wherever the engine reads the steps: always
+                // under Sequence advance, and under trigger advance only when the source is Steps
+                bool readsSteps = source == Source::Steps || !triggered(t);
+                bool stepHome = readsSteps && seq.step(e.currentStep()).tonnetzMove() == StepMove::Home;
                 StepMove dir = StepMove::None;
-                if (source == Source::Steps) {
+                if (stepHome) {
+                    // Home does not read or commit the CV, so sh.prevCv is left untouched
+                    dir = StepMove::Home;
+                } else if (source == Source::Steps) {
                     dir = seq.step(e.currentStep()).tonnetzMove();
                 } else if (exact) {
                     // a CV input: the fuzz sets it, and it holds for the whole pass, so exact
@@ -505,7 +513,13 @@ private:
                 // a None move makes no move, so a pass with moves always has a move to make
                 CHECK(n == 0 || dir != StepMove::None, "seed %u track %d: %d moves with no move planned", _seed, t, n);
                 for (int m = 0; m < n; ++m) {
-                    bool moved = sh.walk.applyMove(NoteSequence::toTonnetzMove(dir), offset);
+                    bool moved = true;
+                    if (dir == StepMove::Home) {
+                        // Home starts over: the engine resets the walk to the home chord and folds
+                        sh.walk.reset(seq.tonnetzGrid(), seq.tonnetzStartChord());
+                    } else {
+                        moved = sh.walk.applyMove(NoteSequence::toTonnetzMove(dir), offset);
+                    }
                     // the engine folds after each step's moves (one move for these sources)
                     sh.walk.fold(offset);
                     g_stats.refused += moved ? 0 : 1;

@@ -61,6 +61,7 @@ public:
         P = 1,
         L = 2,
         R = 3,
+        Home = 4,   // go back to the home chord and start over, whatever the move source
         Last
     };
 
@@ -70,14 +71,17 @@ public:
         case StepMove::P:    return "P";
         case StepMove::L:    return "L";
         case StepMove::R:    return "R";
+        case StepMove::Home: return "H";
         case StepMove::Last: break;
         }
         return nullptr;
     }
 
-    // The Tonnetz transform a StepMove names; None has no transform.
+    // The Tonnetz transform a StepMove names; None and Home have no transform (Home is handled
+    // by the engine, which resets the walk rather than applying a move).
     static Tonnetz::Move toTonnetzMove(StepMove move) {
-        return move == StepMove::None ? Tonnetz::Move::Last : Tonnetz::Move(int(move) - 1);
+        return (move == StepMove::None || move == StepMove::Home) ?
+            Tonnetz::Move::Last : Tonnetz::Move(int(move) - 1);
     }
 
     // What decides the move of each step.
@@ -133,7 +137,7 @@ public:
     static_assert(int(TonnetzMoveSource::Last) <= 16, "TonnetzMoveSource does not fit");
     static_assert(int(TonnetzCvRead::Last) <= 2, "TonnetzCvRead does not fit");
     static_assert(int(TonnetzAdvance::Last) <= 16, "TonnetzAdvance does not fit");
-    static_assert(int(StepMove::Last) <= 4, "StepMove does not fit");
+    static_assert(int(StepMove::Last) <= 8, "StepMove does not fit");
 
     enum class Layer {
         Gate,
@@ -292,7 +296,7 @@ public:
             return int(tonnetzMove());
         }
         void setTonnetzMoveValue(int value) {
-            setTonnetzMove(StepMove(clamp(value, 0, int(StepMove::R))));
+            setTonnetzMove(StepMove(clamp(value, 0, int(StepMove::Home))));
         }
 
         int layerValue(Layer layer) const;
@@ -336,8 +340,8 @@ public:
             BitField<uint32_t, 2, RetriggerProbability::Bits> retriggerProbability;
             BitField<uint32_t, 5, GateOffset::Bits> gateOffset;
             BitField<uint32_t, 9, Condition::Bits> condition;
-            BitField<uint32_t, 16, 2> tonnetzMove;
-            // 14 bits left
+            BitField<uint32_t, 16, 3> tonnetzMove;
+            // 13 bits left
         } _data1;
     };
 

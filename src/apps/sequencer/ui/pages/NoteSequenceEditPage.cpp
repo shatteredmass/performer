@@ -47,6 +47,7 @@ static const char *tonnetzMoveSymbol(int value) {
     case 1:  return "P";
     case 2:  return "L";
     case 3:  return "R";
+    case 4:  return "H";
     default: return "";
     }
 }
@@ -377,6 +378,8 @@ void NoteSequenceEditPage::drawTonnetzWalk(Canvas &canvas, const NoteTrackEngine
             caption(" NO GATE");
         } else if (view.status == TonnetzPreview::Status::NoMove) {
             caption(" NO MOVE");
+        } else if (view.status == TonnetzPreview::Status::Home) {
+            caption(" HOME");
         } else {
             caption(tonnetzMoveSymbol(sequence.step(target).tonnetzMoveValue()));
         }
@@ -543,7 +546,7 @@ void NoteSequenceEditPage::encoder(EncoderEvent &event) {
                 step.setCondition(ModelUtils::adjustedEnum(step.condition(), event.value()));
                 break;
             case Layer::TonnetzMove:
-                step.setTonnetzMoveValue((step.tonnetzMoveValue() + event.value() + 4) % 4);
+                step.setTonnetzMoveValue((step.tonnetzMoveValue() + event.value() + 5) % 5);
                 break;
             case Layer::Last:
                 break;

@@ -848,7 +848,7 @@ static void testSaveLoad() {
             s.setTonnetzHomeOctave(pattern + 2);
             s.setTonnetzRangeDown(pattern);
             s.setTonnetzRangeUp(9 - pattern);
-            setMoves(s, "PRRPRRPRRPRRPRRP");
+            setMoves(s, "PRRHPLRHPRRHPLRH");   // H (Home) round-trips through the 3-bit field too
             // weightings and the split round-trip too; multiples of 5 survive the raw conversion
             s.setTonnetzWeightP(20 + pattern * 40);    // 20, 60, 100
             s.setTonnetzWeightL(100 - pattern * 50);   // 100, 50, 0
@@ -957,8 +957,8 @@ static void testDefaults() {
     CHECK(s.tonnetzWeightP() == 0, "weight low clamp");
     s.setTonnetzWeightL(62);
     CHECK(s.tonnetzWeightL() == 60, "weight rounds to 5");
-    s.step(0).setTonnetzMoveValue(5);
-    CHECK(s.step(0).tonnetzMoveValue() == 3, "move clamp high");
+    s.step(0).setTonnetzMoveValue(9);
+    CHECK(s.step(0).tonnetzMoveValue() == 4, "move clamp high");
     s.setTonnetzHomeOctave(-5);
     CHECK(s.tonnetzHomeOctave() == -1, "home low clamp");
     s.setTonnetzHomeOctave(20);
@@ -968,7 +968,7 @@ static void testDefaults() {
     CHECK(s.tonnetzRangeDown() == 0 && s.tonnetzRangeUp() == 9, "range clamp %d / %d", s.tonnetzRangeDown(), s.tonnetzRangeUp());
     s.step(0).setTonnetzMoveValue(-5);
     CHECK(s.step(0).tonnetzMoveValue() == 0, "move clamp low");
-    for (int v = 0; v <= 3; ++v) {
+    for (int v = 0; v <= 4; ++v) {
         s.step(1).setLayerValue(NoteSequence::Layer::TonnetzMove, v);
         CHECK(s.step(1).layerValue(NoteSequence::Layer::TonnetzMove) == v, "layer value %d", v);
     }
@@ -2424,6 +2424,117 @@ static void testPreviewOfAnotherPattern() {
     }
 }
 
+//----------------------------------------
+// Home (H) step move
+//----------------------------------------
+
+static void testHomeGoesHome() {
+    g_case = "a Home step sends the walk back to the home note and starts over";
+    const char *moves = "PLRH";
+    Rig rig(tonnetzTrack([&] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        setMoves(s, moves);
+        s.setLastStep(3);
+        setFullRange(s);
+    }));
+    Watch w;
+    play(rig, w, 8);
+    // referenceWalk resets on H, so this also checks the walk starts over each loop
+    CHECK_NOTES(w.notes, engineWalk(rig, Grid::Chromatic, StartChord::Major, repeatMoves(moves, 8)));
+    for (size_t i = 3; i < w.notes.size(); i += 4) {
+        CHECK(w.notes[i] == 0, "H step at %d played %d, not the home note", int(i), w.notes[i]);
+    }
+}
+
+static void testHomeOverridesRandom() {
+    g_case = "a Home step goes home even with the Random move source";
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        s.step(0).setGate(true);
+        s.step(0).setTonnetzMove(NoteSequence::StepMove::Home);
+        s.setFirstStep(0);
+        s.setLastStep(0);
+        s.setTonnetzMoveSource(Source::Random);
+        setFullRange(s);
+    }));
+    Watch w;
+    play(rig, w, 8);
+    CHECK(w.notes.size() >= 8, "%d gates", int(w.notes.size()));
+    CHECK_NOTES(w.notes, std::vector<int>(w.notes.size(), 0));   // always the home note
+}
+
+static void testHomeOverridesCv() {
+    g_case = "a Home step goes home even with a CV move source, whatever the voltage";
+    Rig rig(tonnetzTrack([] (NoteSequence &s, Project &) {
+        s.step(0).setGate(true);
+        s.step(0).setTonnetzMove(NoteSequence::StepMove::Home);
+        s.setFirstStep(0);
+        s.setLastStep(0);
+        s.setTonnetzMoveSource(Source::CvIn1);
+        setFullRange(s);
+    }));
+    Watch w;
+    rig.onPass([&] () { w.pass(rig); });
+    playWithCv(rig, { 2.f, -3.f, 4.f, 0.f, -1.f, 3.f });
+    CHECK(w.notes.size() >= 5, "%d gates", int(w.notes.size()));
+    CHECK_NOTES(w.notes, std::vector<int>(w.notes.size(), 0));   // the CV is ignored, always home
+}
+
+static void testHomeClearsTrail() {
+    g_case = "Home starts over: the Trail is cleared";
+    const char *moves = "PLRH";
+    Rig before(tonnetzTrack([&] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        setMoves(s, moves);
+        s.setLastStep(2);   // P, L, R and round: the Trail fills
+        setFullRange(s);
+    }));
+    Watch wb;
+    play(before, wb, 3);
+    CHECK(noteEngine(before).tonnetzTrail().count() > 0, "Trail empty before Home");
+
+    Rig rig(tonnetzTrack([&] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        setMoves(s, moves);
+        s.setLastStep(3);   // P, L, R, H: the H clears the Trail
+        setFullRange(s);
+    }));
+    Watch w;
+    play(rig, w, 4);
+    CHECK(noteEngine(rig).tonnetzTrail().count() == 0, "Home did not clear the Trail: %d",
+        noteEngine(rig).tonnetzTrail().count());
+}
+
+static void testPreviewHome() {
+    g_case = "a held Home step previews as Home (the S# HOME caption): no Next Note";
+    Rig rig(tonnetzTrack([&] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        setMoves(s, "PLRHPLR");
+        s.setLastStep(6);
+        setFullRange(s);
+    }));
+    auto &e = noteEngine(rig);
+    Watch w;
+    play(rig, w, 8);
+    auto home = e.tonnetzPreview(3);   // S4, the Home step
+    CHECK(home.status == TonnetzPreview::Status::Home, "status %d", int(home.status));
+    CHECK(home.nextCount == 0, "%d Next Notes on a Home step", home.nextCount);
+
+    g_case = "a held Home step previews as Home even with the Random source (H overrides it)";
+    Rig rigR(tonnetzTrack([&] (NoteSequence &s, Project &) {
+        setAllGates(s);
+        s.step(2).setTonnetzMove(NoteSequence::StepMove::Home);
+        s.setLastStep(7);
+        s.setTonnetzMoveSource(Source::Random);
+        setFullRange(s);
+    }));
+    auto &eR = noteEngine(rigR);
+    Watch wR;
+    play(rigR, wR, 8);
+    auto hr = eR.tonnetzPreview(2);
+    CHECK(hr.status == TonnetzPreview::Status::Home, "Random held Home status %d", int(hr.status));
+    CHECK(hr.nextCount == 0, "%d Next Notes on a Random Home step", hr.nextCount);
+}
+
 int main(int argc, char *argv[]) {
     testDefaults();
     testListModel();
@@ -2460,6 +2571,11 @@ int main(int argc, char *argv[]) {
     testNormalModeIgnoresTonnetzFields();
     testRandomDistance();
     testNoneStepsMoveNothing();
+    testHomeGoesHome();
+    testHomeOverridesRandom();
+    testHomeOverridesCv();
+    testHomeClearsTrail();
+    testPreviewHome();
     testWeightExtremes();
     testCvLevel();
     testCvSlope();

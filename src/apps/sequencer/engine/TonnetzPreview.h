@@ -24,6 +24,7 @@ enum class Status : uint8_t {
     Ok,         // the Next Notes are known
     NoGate,     // the step has no gate, so it makes no move
     NoMove,     // the step's move is None, so it makes no move
+    Home,       // the step's move is Home: the walk returns to the home chord, starting over
     Unknown,    // the next move can't be known (Random), or no step moves
 };
 
