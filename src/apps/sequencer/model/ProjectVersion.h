@@ -109,6 +109,10 @@ enum ProjectVersion {
     // old Tonnetz step directions are not migrated
     Version36 = 36,
 
+    // added the Tonnetz Home step move (None/P/L/R/H), widening Step::tonnetzMove to 3 bits
+    // (in a previously unused bit); H sends the walk back to the home chord on that step
+    Version37 = 37,
+
     // automatically derive latest version
     Last,
     Latest = Last - 1,

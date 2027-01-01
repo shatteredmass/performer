@@ -18,7 +18,7 @@ Everything else works as in stock firmware, which is documented [here](https://w
 ### Compatibility
 
 - **Older projects** load and play as they did on stock firmware.
-- **Projects saved with this firmware** (project version 36) use the new features, so stock firmware can't read them. Keep a copy of anything you may want to take back to stock firmware.
+- **Projects saved with this firmware** (project version 37) use the new features, so stock firmware can't read them. Keep a copy of anything you may want to take back to stock firmware.
 - **Tonnetz patterns** saved by an earlier build of this firmware (versions 32–35) still load, but their step moves are reinterpreted: the old relative directions 0, + and − become the moves None, P and L. There's no faithful conversion, because back then a "+" meant a different move depending on where the walk had got to.
 - **Launchpad** support is unchanged: neither feature has Launchpad controls.
 
@@ -144,9 +144,9 @@ There are three kinds of move:
 | **L** (leading tone) | root down a semitone: C major → E minor | fifth up a semitone: E minor → C major |
 | **R** (relative) | fifth up a whole tone: C major → A minor | root down a whole tone: A minor → C major |
 
-You choose the move directly: each step holds **P**, **L**, **R** or **None**. A None step makes no move (the chord rests and the last note repeats); P, L and R each apply their transform.
+You choose the move directly: each step holds **P**, **L**, **R**, **H** or **None**. A None step makes no move (the chord rests and the last note repeats); P, L and R each apply their transform; **H** sends the walk back to the **home** chord and starts over, playing the home note.
 
-Each transform is its own opposite, so repeating a letter steps back: two P steps in a row return to where they started. There's no separate "undo" move — a repeated letter is the undo.
+Each transform is its own opposite, so repeating a letter steps back: two P steps in a row return to where they started. There's no separate "undo" move — a repeated letter is the undo. **H** is the quick way back: wherever the walk has wandered, an H step returns it home and the walk carries on from there (the sequence keeps playing; it's not a full Reset). H works whatever the Move source is — even with Random or a CV input, an H step overrides it and goes home.
 
 Starting on C major, steps of P, L, R, P, L, R… play D#, G#, F, A, E, G and so on. The chord never jumps; it slides one note at a time.
 
@@ -212,7 +212,7 @@ With a trigger source (CV In or Track), the walk ignores the transport:
 
 ### Move: which transform it applies
 
-- **Steps** (default): each step holds a move, P, L, R or None. In Tonnetz mode, F4 on the Steps page (**Page + step 1**) shows the **MOVE** layer in place of notes: turn the encoder to set the selected steps (None → P → L → R, wrapping). New steps are None, so an untouched pattern makes no moves until you set some.
+- **Steps** (default): each step holds a move, P, L, R, H or None. In Tonnetz mode, F4 on the Steps page (**Page + step 1**) shows the **MOVE** layer in place of notes: turn the encoder to set the selected steps (None → P → L → R → H, wrapping). New steps are None, so an untouched pattern makes no moves until you set some. An **H** step sends the walk home whatever the Move source is (see "The walk").
 - **Random:** each trigger makes 1 to **Distance** moves, each a weighted pick among P, L and R; you hear the note that moved last. The **R / L / P Weight** settings bias the pick (0–100 % each, normalised by their sum; all equal by default). Distance sets how far it can jump; Range Down and Up set where it can go, and picks that would leave the range are dropped.
 - **CV In 1–4, CV Out 1–8:** a voltage decides, read at each move. A CV Out source reads that output jack, so another track (a Curve track, for example) can steer the walk without a cable.
   - **Level:** the voltage picks a move by where it falls. A **Buffer** around 0 V (its width set by the Buffer setting, always centred on 0) is None, where the walk rests. The **Split** voltage divides the rest of the range: R is always the most positive zone and P the most negative, with L next to the buffer on the split's side. With the defaults (Buffer 1.0 V, Split −3.0 V) the zones, top to bottom, are R above +1 V, None between ±1 V, L from −1 to −3 V and P below −3 V. A positive split instead reads R / L / None / P from the top. If the split lands inside the buffer, the L zone disappears. The Sequence page draws a little band at the right edge showing the current layout.

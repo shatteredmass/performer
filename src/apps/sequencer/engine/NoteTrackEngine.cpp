@@ -532,6 +532,12 @@ static int randomBelow(int range) {
 
 int NoteTrackEngine::tonnetzPlan(NoteSequence::StepMove stepMove, NoteSequence::StepMove *plan) {
     const auto &sequence = *_sequence;
+    // a step programmed Home sends the walk back to the home chord, whatever the move source:
+    // it overrides Random and CV as well as Steps
+    if (stepMove == NoteSequence::StepMove::Home) {
+        plan[0] = NoteSequence::StepMove::Home;
+        return 1;
+    }
     switch (sequence.tonnetzMoveSource()) {
     case NoteSequence::TonnetzMoveSource::Steps:
         plan[0] = stepMove;
@@ -593,6 +599,16 @@ int NoteTrackEngine::tonnetzPlan(NoteSequence::StepMove stepMove, NoteSequence::
 // A refused move (at the edge) changes nothing: the last note repeats.
 void NoteTrackEngine::tonnetzApply(const NoteSequence::StepMove *plan, int count) {
     auto offset = tonnetzOffset();
+    // Home starts over: reset the walk to the home chord and clear the Trail. It always arrives
+    // as a single-move plan (tonnetzPlan() returns it on its own), so handle it up front.
+    if (count == 1 && plan[0] == NoteSequence::StepMove::Home) {
+        const auto &sequence = *_sequence;
+        _tonnetz.reset(sequence.tonnetzGrid(), sequence.tonnetzStartChord());
+        _tonnetz.fold(offset);
+        _tonnetzTrail.clear();
+        ++_tonnetzMoveCount;
+        return;
+    }
     Tonnetz before = _tonnetz;
     int applied = 0;
     for (int n = 0; n < count; ++n) {

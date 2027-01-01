@@ -27,7 +27,7 @@ Types::LayerRange NoteSequence::layerRange(Layer layer) {
     CASE(NoteVariationProbability)
     CASE(Condition)
     case Layer::TonnetzMove:
-        return { 0, int(NoteSequence::StepMove::R) };
+        return { 0, int(NoteSequence::StepMove::Home) };
     case Layer::Last:
         break;
     }
