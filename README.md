@@ -11,14 +11,15 @@ This repository contains the firmware for the **PER|FORMER** eurorack sequencer.
 This is a fork of [westlicht/performer](https://github.com/westlicht/performer) v0.1.42. It adds two features, described below:
 
 - **[Envelope track](#envelope-track):** a fourth track type that plays envelopes timed in seconds rather than steps. It runs without the transport, and envelopes can start each other by chance.
-- **[Tonnetz mode](#tonnetz-mode):** a mode for note sequences that walks a three-note chord across a Tonnetz, changing one note per move. Moves come from the sequence, a CV input or another track's gate; their direction comes from the steps, chance or a CV.
+- **[Tonnetz mode](#tonnetz-mode):** a mode for note sequences that walks a three-note chord across a Tonnetz, changing one note per move. Moves are triggered by the sequence, a CV input or another track's gate; which transform each one applies (P, L or R) comes from the steps, chance or a CV.
 
 Everything else works as in stock firmware, which is documented [here](https://westlicht.github.io/performer). The hardware design files are hosted in a separate repository [here](https://github.com/westlicht/performer-hardware).
 
 ### Compatibility
 
 - **Older projects** load and play as they did on stock firmware.
-- **Projects saved with this firmware** (project version 35) use the new features, so stock firmware can't read them. Keep a copy of anything you may want to take back to stock firmware.
+- **Projects saved with this firmware** (project version 36) use the new features, so stock firmware can't read them. Keep a copy of anything you may want to take back to stock firmware.
+- **Tonnetz patterns** saved by an earlier build of this firmware (versions 32–35) still load, but their step moves are reinterpreted: the old relative directions 0, + and − become the moves None, P and L. There's no faithful conversion, because back then a "+" meant a different move depending on where the walk had got to.
 - **Launchpad** support is unchanged: neither feature has Launchpad controls.
 
 Panel shortcuts below use the labels on the front panel: **Page + step 5** means hold Page and press step button 5.
@@ -131,7 +132,7 @@ Tonnetz mode is set per pattern of a **Note track**: pattern 1 can play notes as
 2. Set **Mode** to **Tonnetz**. The Tonnetz settings appear below it.
 3. Turn on some step gates and press Play. Each step that plays moves the chord and plays the note that moved.
 
-Normal mode ignores the Tonnetz settings and step directions, and switching back to Normal plays the step notes as they were.
+Normal mode ignores the Tonnetz settings and step moves, and switching back to Normal plays the step notes as they were.
 
 ### The walk
 
@@ -143,15 +144,11 @@ There are three kinds of move:
 | **L** (leading tone) | root down a semitone: C major → E minor | fifth up a semitone: E minor → C major |
 | **R** (relative) | fifth up a whole tone: C major → A minor | root down a whole tone: A minor → C major |
 
-You don't choose P, L or R directly. Each move has a **direction**, relative to the last move:
+You choose the move directly: each step holds **P**, **L**, **R** or **None**. A None step makes no move (the chord rests and the last note repeats); P, L and R each apply their transform.
 
-- **+** takes the next move in the order P → L → R → P.
-- **−** takes the previous move in the order.
-- **0** repeats the last move, which undoes it (each move is its own opposite), so 0 steps back to the previous chord.
+Each transform is its own opposite, so repeating a letter steps back: two P steps in a row return to where they started. There's no separate "undo" move — a repeated letter is the undo.
 
-A walk starts as if the last move was R, so the first + is P, the first − is L and the first 0 is R.
-
-Starting on C major, all + steps play D#, G#, F, A, E, G and so on. The chord never jumps; it slides one note at a time.
+Starting on C major, steps of P, L, R, P, L, R… play D#, G#, F, A, E, G and so on. The chord never jumps; it slides one note at a time.
 
 ### Grids
 
@@ -175,7 +172,7 @@ Starting on C major, all + steps play D#, G#, F, A, E, G and so on. The chord ne
 | 9 / 9 | no limit besides −5 V to +5 V |
 
 - **At a limit:**
-  - **With Direction = Random,** each move picks only from directions that stay inside, so the walk turns back at the limits and never stalls on repeated notes.
+  - **With Move = Random,** each pick is restricted to moves that stay inside, so the walk turns back at the limits and never stalls on repeated notes.
   - **With Steps or a CV,** a move that would leave the range is refused: nothing changes and the last note repeats.
 - **The outputs' own limit:** the CV outputs cover −5 V to +5 V (C−1 to C9), and a range never extends past that. A home near either end gets a narrower range on that side.
 - **Changing Home, Range, Root, Octave or Transpose** moves the whole chord by octaves into the new range. It's the same chord, just higher or lower, and the walk carries on from there.
@@ -194,10 +191,12 @@ Rows only appear when they apply.
 | Range Down | 0–9 octaves | 1 oct | Tonnetz |
 | Range Up | 0–9 octaves | 1 oct | Tonnetz |
 | Advance | Sequence, CV In 1–4, Track 1–8 | Sequence | Tonnetz |
-| Direction | Steps, Random, CV In 1–4, CV Out 1–8 | Steps | Tonnetz |
-| Distance | 1–8 | 1 | Direction = Random |
-| CV Read | Level, Slope | Level | Direction = a CV |
-| Zero Zone | 0.0–3.1 V | 0.5 V | CV Read = Level |
+| Move | Steps, Random, CV In 1–4, CV Out 1–8 | Steps | Tonnetz |
+| Distance | 1–8 | 1 | Move = Random |
+| R / L / P Weight | 0–100 % | 100 % each | Move = Random |
+| CV Read | Level, Slope | Level | Move = a CV |
+| Buffer | 0.0–3.1 V | 1.0 V | CV Read = Level |
+| Split | −5.0 to +5.0 V | −3.0 V | CV Read = Level |
 
 ### Advance: what makes a move
 
@@ -209,17 +208,17 @@ With a trigger source (CV In or Track), the walk ignores the transport:
 - **Transport:** moves happen whether or not the sequencer is playing. Start and Stop don't restart the walk; only Reset and a pattern change do.
 - **Gate:** the track's gate follows the trigger, high while the trigger is high.
 - **Steps:** step gates, probability and conditions don't filter triggers; every trigger moves.
-- **Directions:** with Direction = Steps, each trigger takes the next step's direction from the track's own step pointer. That pointer runs through First Step to Last Step and follows Run Mode.
+- **Moves:** with Move = Steps, each trigger takes the next step's move from the track's own step pointer. That pointer runs through First Step to Last Step and follows Run Mode; a None step fires its gate without moving.
 
-### Direction: which way it moves
+### Move: which transform it applies
 
-- **Steps** (default): each step holds a direction, +, 0 or −. In Tonnetz mode, F4 on the Steps page (**Page + step 1**) shows the **DIR** layer in place of notes: turn the encoder to set the selected steps. New steps are 0.
-- **Random:** each step makes 1 to **Distance** moves, picked at random; you hear the note that moved last. The first move is +, 0 or −, and any further ones are + or −, so a jump doesn't simply undo itself. Distance sets how far it can jump; Range Down and Up set where it can go.
+- **Steps** (default): each step holds a move, P, L, R or None. In Tonnetz mode, F4 on the Steps page (**Page + step 1**) shows the **MOVE** layer in place of notes: turn the encoder to set the selected steps (None → P → L → R, wrapping). New steps are None, so an untouched pattern makes no moves until you set some.
+- **Random:** each trigger makes 1 to **Distance** moves, each a weighted pick among P, L and R; you hear the note that moved last. The **R / L / P Weight** settings bias the pick (0–100 % each, normalised by their sum; all equal by default). Distance sets how far it can jump; Range Down and Up set where it can go, and picks that would leave the range are dropped.
 - **CV In 1–4, CV Out 1–8:** a voltage decides, read at each move. A CV Out source reads that output jack, so another track (a Curve track, for example) can steer the walk without a cable.
-  - **Level:** above +Zero Zone is +, below −Zero Zone is −, and in between is 0.
-  - **Slope:** rising since the last move is +, falling is −, and unchanged keeps the previous direction. A slowly drifting LFO or a random voltage walks the chord up and back.
+  - **Level:** the voltage picks a move by where it falls. A **Buffer** around 0 V (its width set by the Buffer setting, always centred on 0) is None, where the walk rests. The **Split** voltage divides the rest of the range: R is always the most positive zone and P the most negative, with L next to the buffer on the split's side. With the defaults (Buffer 1.0 V, Split −3.0 V) the zones, top to bottom, are R above +1 V, None between ±1 V, L from −1 to −3 V and P below −3 V. A positive split instead reads R / L / None / P from the top. If the split lands inside the buffer, the L zone disappears. The Sequence page draws a little band at the right edge showing the current layout.
+  - **Slope:** rising since the last reading is P, falling is R, and no change is None. A slowly drifting LFO or a random voltage walks the chord around.
 
-For example, you can drive the walk with no sequence at all: set Advance to CV In 1 with a clock or logic signal patched in, and Direction to CV In 2 with a slow random voltage.
+For example, you can drive the walk with no sequence at all: set Advance to CV In 1 with a clock or logic signal patched in, and Move to CV In 2 with a slow random voltage.
 
 ### Outputs
 
@@ -241,7 +240,7 @@ To hear the whole chord, assign more CV jacks to the track on the Layout page (*
 - **Extra gate jacks** assigned to the track copy its gate; there's one gate per move.
 - **MIDI output** (from the MIDI Output page) plays the moved note.
 
-Starting on C major, with all + steps on track 1 and CV 1–3 assigned to it:
+Starting on C major, with steps of P, L, R repeating on track 1 and CV 1–3 assigned to it:
 
 | Move | CV 1 | CV 2 | CV 3 |
 | --- | --- | --- | --- |
@@ -445,7 +444,7 @@ The Envelope track and Tonnetz mode have their own suites:
 
 - `TestTonnetz` - unit tests for the walk itself (moves, grids, range, octave folding)
 - `envelope_chain`, `envelope_catchup`, `envelope_fuzz` - Envelope track timing, chaining and catch-up after gaps, run in a headless simulator
-- `tonnetz_sim` - Tonnetz mode scenarios in a headless simulator: directions, advance sources, transport, mutes, linking, extra CV jacks
+- `tonnetz_sim` - Tonnetz mode scenarios in a headless simulator: moves, advance sources, transport, mutes, linking, extra CV jacks
 - `tonnetz_fuzz` - random settings and CV changes, checked against a reference model of the walk
 
 The fuzz tests take `--seeds N --minutes M` (simulated minutes per seed). `ctest` runs them with short settings; longer runs, such as `./src/tests/integration/tonnetz_fuzz --seeds 40 --minutes 5`, are worth doing after engine changes.
