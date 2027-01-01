@@ -39,8 +39,8 @@ private:
     void updateMonitorStep();
     void drawDetail(Canvas &canvas, const NoteSequence::Step &step);
 
-    // the Direction layer in Tonnetz mode: steps as two rows of eight, and the Walk View
-    void drawTonnetzDirection(Canvas &canvas);
+    // the Move layer in Tonnetz mode: steps as two rows of eight, and the Walk View
+    void drawTonnetzMove(Canvas &canvas);
     void drawTonnetzSteps(Canvas &canvas, const NoteSequence &sequence, int currentStep);
     void drawTonnetzWalk(Canvas &canvas, const NoteTrackEngine &trackEngine, const NoteSequence &sequence);
 
@@ -61,16 +61,16 @@ private:
     bool allSelectedStepsActive() const;
     void setSelectedStepsGate(bool gate);
 
-    // In Tonnetz mode the Direction layer takes the place of the note layers;
-    // in Normal mode the Direction layer shows as the Note layer.
+    // In Tonnetz mode the Move layer takes the place of the note layers;
+    // in Normal mode the Move layer shows as the Note layer.
     NoteSequence::Layer layer() const {
         auto layer = _project.selectedNoteSequenceLayer();
         bool tonnetz = _project.selectedNoteSequence().isTonnetz();
         bool noteLayer = layer == Layer::Note || layer == Layer::NoteVariationRange || layer == Layer::NoteVariationProbability;
         if (tonnetz && noteLayer) {
-            return Layer::TonnetzDirection;
+            return Layer::TonnetzMove;
         }
-        if (!tonnetz && layer == Layer::TonnetzDirection) {
+        if (!tonnetz && layer == Layer::TonnetzMove) {
             return Layer::Note;
         }
         return layer;

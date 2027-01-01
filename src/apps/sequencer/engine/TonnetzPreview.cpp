@@ -8,10 +8,11 @@
 
 namespace TonnetzPreview {
 
-typedef NoteSequence::TonnetzDirectionSource Source;
+typedef NoteSequence::TonnetzMoveSource Source;
+typedef NoteSequence::StepMove StepMove;
 
 // The hits of the step shown: each one's spot and note, starting from the result's walk.
-static void addNext(Result &result, Tonnetz::Direction direction, int hits, const Tonnetz::Offset &offset) {
+static void addNext(Result &result, StepMove move, int hits, const Tonnetz::Offset &offset) {
     // a range that refuses nothing, to find where a refused move would have gone
     Tonnetz::Offset unlimited(offset.semitones, offset.steps, INT_MIN / 2, INT_MAX / 2);
     Tonnetz walk = result.walk;
@@ -21,10 +22,10 @@ static void addNext(Result &result, Tonnetz::Direction direction, int hits, cons
         int32_t i0, k0, i1, k1;
         walk.movedPosition(i0, k0);
         Tonnetz moved = walk;
-        bool refused = !moved.move(direction, offset);
+        bool refused = !moved.applyMove(NoteSequence::toTonnetzMove(move), offset);
         if (refused) {
             Tonnetz wouldBe = walk;
-            wouldBe.move(direction, unlimited);
+            wouldBe.applyMove(NoteSequence::toTonnetzMove(move), unlimited);
             wouldBe.movedPosition(i1, k1);
         } else {
             moved.movedPosition(i1, k1);
@@ -59,15 +60,15 @@ static int stepHits(const Input &input, const NoteSequence::Step &step) {
 Result compute(const Input &input) {
     const auto &sequence = *input.sequence;
     const auto &offset = input.offset;
-    auto source = sequence.tonnetzDirectionSource();
+    auto source = sequence.tonnetzMoveSource();
 
     Result result;
     result.walk = input.walk;
     result.trail = input.trail;
     result.offset = offset;
 
-    auto directionOf = [&] (const NoteSequence::Step &step) {
-        return source == Source::Steps ? step.tonnetzDirection() : input.cvDirection;
+    auto moveOf = [&] (const NoteSequence::Step &step) {
+        return source == Source::Steps ? step.tonnetzMove() : input.cvMove;
     };
     auto show = [&] (int stepIndex) {
         const auto &step = sequence.step(stepIndex);
@@ -76,20 +77,33 @@ Result compute(const Input &input) {
             result.status = Status::NoGate;
             return;
         }
-        addNext(result, directionOf(step), stepHits(input, step), offset);
+        StepMove move = moveOf(step);
+        if (move == StepMove::None) {
+            result.status = Status::NoMove;
+            return;
+        }
+        addNext(result, move, stepHits(input, step), offset);
         result.status = Status::Ok;
     };
 
-    // a random direction can't be known
+    // a random move can't be known
     if (source == Source::Random) {
         return result;
     }
 
-    // triggers with a CV direction leave the step pointer alone: the next trigger moves by the CV
-    if (input.triggerAdvance && source != Source::Steps) {
-        addNext(result, input.cvDirection, 1, offset);
-        result.status = Status::Ok;
-        return result;
+    // a CV move source gives every step the same move: what the walk does next is the CV move
+    // now. None means the walk rests, so there is no Next Note (Status::NoMove).
+    if (source != Source::Steps) {
+        if (input.cvMove == StepMove::None) {
+            result.status = Status::NoMove;
+            return result;
+        }
+        // triggers with a CV move leave the step pointer alone: the next trigger moves by the CV
+        if (input.triggerAdvance) {
+            addNext(result, input.cvMove, 1, offset);
+            result.status = Status::Ok;
+            return result;
+        }
     }
 
     int firstStep = sequence.firstStep();
@@ -104,7 +118,8 @@ Result compute(const Input &input) {
         return result;
     }
 
-    // step through in run order, making the moves of the steps in between
+    // step through in run order, making the moves of the steps in between. A None step is
+    // silent: skipped like an ungated step, so the Next Note still points at a real move.
     SequenceState state = input.state;
     Random rng;
     int limit = 2 * (lastStep - firstStep + 1) + 1;
@@ -112,15 +127,19 @@ Result compute(const Input &input) {
         state.advanceFree(runMode, firstStep, lastStep, rng);
         int stepIndex = SequenceUtils::rotateStep(state.step(), firstStep, lastStep, input.rotate);
         const auto &step = sequence.step(stepIndex);
-        bool moves = input.triggerAdvance || step.gate();
+        StepMove move = moveOf(step);
+        bool moves = (input.triggerAdvance || step.gate()) && move != StepMove::None;
         if (input.target < 0 ? moves : stepIndex == input.target) {
             show(stepIndex);
             return result;
         }
         if (moves) {
-            auto direction = directionOf(step);
             for (int hit = stepHits(input, step); hit > 0; --hit) {
-                result.trail.play(result.walk, &direction, 1, offset);
+                // the move is recorded before the fold, so the Trail moves along with the chord
+                Tonnetz before = result.walk;
+                result.walk.applyMove(NoteSequence::toTonnetzMove(move), offset);
+                result.trail.record(before, result.walk);
+                result.walk.fold(offset);
             }
         }
     }

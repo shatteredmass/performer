@@ -104,6 +104,11 @@ enum ProjectVersion {
     // changed EnvelopeTrack::pulseEvent (one Event) to EnvelopeTrack::pulseEvents (a set)
     Version35 = 35,
 
+    // Tonnetz steps program absolute moves (None/P/L/R) instead of relative directions;
+    // added NoteSequence Random move weightings and the CV Level Split;
+    // old Tonnetz step directions are not migrated
+    Version36 = 36,
+
     // automatically derive latest version
     Last,
     Latest = Last - 1,

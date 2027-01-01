@@ -268,7 +268,7 @@ void NoteTrackEngine::update(float dt) {
 
     if (stepMonitoring && sequence.isTonnetz()) {
         // holding a step plays the current note and makes no move; a walk advanced by triggers is
-        // already playing it, and holding a step to edit its direction leaves the outputs alone
+        // already playing it, and holding a step to edit its move leaves the outputs alone
         if (!tonnetzTriggered()) {
             setOverride(tonnetzVolts(_tonnetz.movedRole()));
         } else {
@@ -345,16 +345,16 @@ void NoteTrackEngine::triggerStep(uint32_t tick, uint32_t divisor) {
     const auto &step = evalSequence.step(_currentStep);
 
     bool tonnetz = sequence.isTonnetz();
-    // directions always come from the current pattern, read once per step
-    auto tonnetzDirection = sequence.step(_currentStep).tonnetzDirection();
+    // moves always come from the current pattern, read once per step
+    auto tonnetzMove = sequence.step(_currentStep).tonnetzMove();
 
     // in Tonnetz mode every hit that plays makes the step's moves and queues its note with its
     // own tick; Random and CV are read once, at the first hit, and the ratchets repeat them
-    Tonnetz::Direction tonnetzPlanned[NoteSequence::TonnetzDistanceMax];
+    NoteSequence::StepMove tonnetzPlanned[NoteSequence::TonnetzDistanceMax];
     int tonnetzPlannedCount = -1;
     auto queueTonnetzNote = [&] (uint32_t hitTick) {
         if (tonnetzPlannedCount < 0) {
-            tonnetzPlannedCount = tonnetzPlan(tonnetzDirection, tonnetzPlanned);
+            tonnetzPlannedCount = tonnetzPlan(tonnetzMove, tonnetzPlanned);
         }
         tonnetzApply(tonnetzPlanned, tonnetzPlannedCount);
         tonnetzAssignExtras();
@@ -497,7 +497,6 @@ void NoteTrackEngine::tonnetzRestart() {
     _tonnetzActive = sequence.isTonnetz();
     _tonnetzStepState.reset();
     _tonnetzPrevCv = 0.f;
-    _tonnetzPrevSlope = Tonnetz::Direction::Plus;
     _tonnetzExtraNext[0] = _tonnetzExtraNext[1] = NoExtra;
     ++_tonnetzRestartCount;
 }
@@ -531,79 +530,124 @@ static int randomBelow(int range) {
     return std::min(int(rng.nextRange(range)), range - 1);
 }
 
-int NoteTrackEngine::tonnetzPlan(Tonnetz::Direction stepDirection, Tonnetz::Direction *plan) {
+int NoteTrackEngine::tonnetzPlan(NoteSequence::StepMove stepMove, NoteSequence::StepMove *plan) {
     const auto &sequence = *_sequence;
-    switch (sequence.tonnetzDirectionSource()) {
-    case NoteSequence::TonnetzDirectionSource::Steps:
-        plan[0] = stepDirection;
+    switch (sequence.tonnetzMoveSource()) {
+    case NoteSequence::TonnetzMoveSource::Steps:
+        plan[0] = stepMove;
         return 1;
-    case NoteSequence::TonnetzDirectionSource::Random: {
-        // 1 to Distance moves, each count equally likely; the first is +, - or 0, the rest
-        // + or - so the walk does not simply step back. Each picks among the directions that
-        // stay in range, so the walk turns at the octave limits instead of repeating notes.
+    case NoteSequence::TonnetzMoveSource::Random: {
+        // 1 to Distance moves, each count equally likely. Each move is a weighted pick among
+        // P, L, R by the sequence's weightings (a sum of 0 is uniform), restricted to the moves
+        // that stay in range so the walk turns at the octave limits instead of repeating notes.
+        // If no move is allowed, pick uniformly among all three.
         int count = 1 + randomBelow(sequence.tonnetzDistance());
         auto offset = tonnetzOffset();
         Tonnetz walk = _tonnetz;
+        static const NoteSequence::StepMove options[3] = { NoteSequence::StepMove::P, NoteSequence::StepMove::L, NoteSequence::StepMove::R };
+        int weight[3] = { sequence.tonnetzWeightP(), sequence.tonnetzWeightL(), sequence.tonnetzWeightR() };
         for (int i = 0; i < count; ++i) {
-            static const Tonnetz::Direction first[] = { Tonnetz::Direction::Back, Tonnetz::Direction::Plus, Tonnetz::Direction::Minus };
-            static const Tonnetz::Direction rest[] = { Tonnetz::Direction::Minus, Tonnetz::Direction::Plus };
-            const Tonnetz::Direction *options = i == 0 ? first : rest;
-            int optionCount = i == 0 ? 3 : 2;
-            Tonnetz::Direction allowed[3];
+            int allowed[3];
             int allowedCount = 0;
-            for (int j = 0; j < optionCount; ++j) {
-                if (walk.canMove(options[j], offset)) {
-                    allowed[allowedCount++] = options[j];
+            for (int j = 0; j < 3; ++j) {
+                if (walk.canMove(NoteSequence::toTonnetzMove(options[j]), offset)) {
+                    allowed[allowedCount++] = j;
                 }
             }
-            plan[i] = allowedCount > 0 ? allowed[randomBelow(allowedCount)] : options[randomBelow(optionCount)];
-            walk.move(plan[i], offset);
+            int chosen;
+            if (allowedCount == 0) {
+                chosen = randomBelow(3);
+            } else {
+                int total = 0;
+                for (int j = 0; j < allowedCount; ++j) {
+                    total += weight[allowed[j]];
+                }
+                if (total == 0) {
+                    chosen = allowed[randomBelow(allowedCount)];
+                } else {
+                    int pick = randomBelow(total);
+                    chosen = allowed[allowedCount - 1];
+                    for (int j = 0; j < allowedCount; ++j) {
+                        if (pick < weight[allowed[j]]) {
+                            chosen = allowed[j];
+                            break;
+                        }
+                        pick -= weight[allowed[j]];
+                    }
+                }
+            }
+            plan[i] = options[chosen];
+            walk.applyMove(NoteSequence::toTonnetzMove(plan[i]), offset);
         }
         return count;
     }
     default:
-        plan[0] = tonnetzCvDirection();
+        plan[0] = tonnetzCvMove();
         return 1;
     }
 }
 
-// In a range too narrow for the chord, the moves can let it fit an octave away: fold before the
-// note is played, so the note heard and the extra jacks come from the folded chord.
+// A None move makes no move: the gate fires and the current note repeats, and nothing joins the
+// Trail. In a range too narrow for the chord, the moves can let it fit an octave away: fold
+// before the note is played, so the note heard and the extra jacks come from the folded chord.
 // A refused move (at the edge) changes nothing: the last note repeats.
-void NoteTrackEngine::tonnetzApply(const Tonnetz::Direction *plan, int count) {
-    _tonnetzTrail.play(_tonnetz, plan, count, tonnetzOffset());
-    _tonnetzMoveCount += count;
+void NoteTrackEngine::tonnetzApply(const NoteSequence::StepMove *plan, int count) {
+    auto offset = tonnetzOffset();
+    Tonnetz before = _tonnetz;
+    int applied = 0;
+    for (int n = 0; n < count; ++n) {
+        if (plan[n] == NoteSequence::StepMove::None) {
+            continue;
+        }
+        _tonnetz.applyMove(NoteSequence::toTonnetzMove(plan[n]), offset);
+        ++applied;
+    }
+    _tonnetzTrail.record(before, _tonnetz);
+    _tonnetz.fold(offset);
+    _tonnetzMoveCount += applied;
 }
 
 float NoteTrackEngine::tonnetzCvVolts() const {
-    auto source = _sequence->tonnetzDirectionSource();
-    return source <= NoteSequence::TonnetzDirectionSource::CvIn4 ?
-        _engine.cvInput().channel(int(source) - int(NoteSequence::TonnetzDirectionSource::CvIn1)) :
-        _engine.cvOutput().channel(int(source) - int(NoteSequence::TonnetzDirectionSource::CvOut1));
+    auto source = _sequence->tonnetzMoveSource();
+    return source <= NoteSequence::TonnetzMoveSource::CvIn4 ?
+        _engine.cvInput().channel(int(source) - int(NoteSequence::TonnetzMoveSource::CvIn1)) :
+        _engine.cvOutput().channel(int(source) - int(NoteSequence::TonnetzMoveSource::CvOut1));
 }
 
-// Level: above +zone is +, below -zone is -, between is 0.
-// Slope: rising since the previous reading is +, falling is -, equal repeats the previous direction.
-Tonnetz::Direction NoteTrackEngine::tonnetzCvDirectionFrom(float prevCv, Tonnetz::Direction prevSlope) const {
+// Level: buffer centred on 0 V; split on either side, never clamped. Above +buffer is the
+// positive side (R the most positive end), below -buffer the negative side (P the most negative);
+// inside the buffer is None. When |split| <= buffer the L region collapses.
+// Slope: rising since the previous reading is P, falling is R, equal is None.
+NoteSequence::StepMove NoteTrackEngine::tonnetzCvMoveFrom(float prevCv) const {
     const auto &sequence = *_sequence;
     float volts = tonnetzCvVolts();
     if (sequence.tonnetzCvRead() == NoteSequence::TonnetzCvRead::Level) {
-        float zone = sequence.tonnetzZeroZoneVolts();
-        return volts > zone ? Tonnetz::Direction::Plus : volts < -zone ? Tonnetz::Direction::Minus : Tonnetz::Direction::Back;
+        float buffer = sequence.tonnetzBufferVolts();
+        float split = sequence.tonnetzSplitVolts();
+        if (volts > buffer) {
+            // positive side: R is the most positive end
+            return split > buffer ? (volts > split ? NoteSequence::StepMove::R : NoteSequence::StepMove::L)
+                                  : NoteSequence::StepMove::R;
+        } else if (volts < -buffer) {
+            // negative side: P is the most negative end
+            return split < -buffer ? (volts < split ? NoteSequence::StepMove::P : NoteSequence::StepMove::L)
+                                   : NoteSequence::StepMove::P;
+        }
+        return NoteSequence::StepMove::None;   // the buffer: the walk rests
     }
-    return volts > prevCv ? Tonnetz::Direction::Plus : volts < prevCv ? Tonnetz::Direction::Minus : prevSlope;
+    return volts > prevCv ? NoteSequence::StepMove::P :
+        volts < prevCv ? NoteSequence::StepMove::R : NoteSequence::StepMove::None;
 }
 
-Tonnetz::Direction NoteTrackEngine::tonnetzCvDirectionNow() const {
-    return tonnetzCvDirectionFrom(_tonnetzPrevCv, _tonnetzPrevSlope);
+NoteSequence::StepMove NoteTrackEngine::tonnetzCvMoveNow() const {
+    return tonnetzCvMoveFrom(_tonnetzPrevCv);
 }
 
 // Slope compares with the reading at the previous gate: keep this one for the next.
-Tonnetz::Direction NoteTrackEngine::tonnetzCvDirection() {
-    auto direction = tonnetzCvDirectionNow();
+NoteSequence::StepMove NoteTrackEngine::tonnetzCvMove() {
+    auto move = tonnetzCvMoveNow();
     _tonnetzPrevCv = tonnetzCvVolts();
-    _tonnetzPrevSlope = direction;
-    return direction;
+    return move;
 }
 
 TonnetzPreview::Result NoteTrackEngine::tonnetzPreview(const NoteSequence &sequence, int step) const {
@@ -621,7 +665,7 @@ TonnetzPreview::Result NoteTrackEngine::tonnetzPreview(const NoteSequence &seque
         input.walk = _tonnetz;
         input.trail = _tonnetzTrail;
         input.state = input.triggerAdvance ? _tonnetzStepState : _sequenceState;
-        input.cvDirection = tonnetzCvDirectionNow();
+        input.cvMove = tonnetzCvMoveNow();
     } else {
         // a pattern change returns the walk to the start, and the steps too for triggers;
         // gates keep the steps going
@@ -632,7 +676,7 @@ TonnetzPreview::Result NoteTrackEngine::tonnetzPreview(const NoteSequence &seque
         } else {
             input.state = _sequenceState;
         }
-        input.cvDirection = tonnetzCvDirectionFrom(0.f, Tonnetz::Direction::Plus);
+        input.cvMove = tonnetzCvMoveFrom(0.f);
     }
     return TonnetzPreview::compute(input);
 }
@@ -697,18 +741,19 @@ void NoteTrackEngine::tonnetzUpdateTrigger() {
 
     if (rose) {
         const auto &sequence = *_sequence;
-        auto stepDirection = Tonnetz::Direction::Back;
+        auto stepMove = NoteSequence::StepMove::None;
         bool slide = false;
-        if (sequence.tonnetzDirectionSource() == NoteSequence::TonnetzDirectionSource::Steps) {
-            // its own step pointer, honouring run mode; every trigger moves, whatever the step's gate
+        if (sequence.tonnetzMoveSource() == NoteSequence::TonnetzMoveSource::Steps) {
+            // its own step pointer, honouring run mode; every trigger plays the step's move,
+            // whatever the step's gate
             _tonnetzStepState.advanceFree(sequence.runMode(), sequence.firstStep(), sequence.lastStep(), rng);
             _currentStep = SequenceUtils::rotateStep(_tonnetzStepState.step(), sequence.firstStep(), sequence.lastStep(), _noteTrack.rotate());
             const auto &step = sequence.step(_currentStep);
-            stepDirection = step.tonnetzDirection();
+            stepMove = step.tonnetzMove();
             slide = step.slide();
         }
-        Tonnetz::Direction plan[NoteSequence::TonnetzDistanceMax];
-        tonnetzApply(plan, tonnetzPlan(stepDirection, plan));
+        NoteSequence::StepMove plan[NoteSequence::TonnetzDistanceMax];
+        tonnetzApply(plan, tonnetzPlan(stepMove, plan));
         tonnetzAssignExtras();
 
         if (!_monitorOverrideActive && (!mute() || _noteTrack.cvUpdateMode() == NoteTrack::CvUpdateMode::Always)) {

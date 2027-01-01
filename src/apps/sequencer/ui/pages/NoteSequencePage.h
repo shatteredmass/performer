@@ -17,6 +17,8 @@ public:
     virtual void keyPress(KeyPressEvent &event) override;
 
 private:
+    void drawZoneBand(Canvas &canvas);
+
     void contextShow();
     void contextAction(int index);
     bool contextActionEnabled(int index) const;

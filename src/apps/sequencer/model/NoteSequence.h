@@ -54,8 +54,34 @@ public:
         return nullptr;
     }
 
-    // What decides the direction of each move.
-    enum class TonnetzDirectionSource : uint8_t {
+    // What a step makes the walk do. Values match the 2-bit step storage:
+    // an untouched step is None.
+    enum class StepMove : uint8_t {
+        None = 0,
+        P = 1,
+        L = 2,
+        R = 3,
+        Last
+    };
+
+    static const char *stepMoveName(StepMove move) {
+        switch (move) {
+        case StepMove::None: return "None";
+        case StepMove::P:    return "P";
+        case StepMove::L:    return "L";
+        case StepMove::R:    return "R";
+        case StepMove::Last: break;
+        }
+        return nullptr;
+    }
+
+    // The Tonnetz transform a StepMove names; None has no transform.
+    static Tonnetz::Move toTonnetzMove(StepMove move) {
+        return move == StepMove::None ? Tonnetz::Move::Last : Tonnetz::Move(int(move) - 1);
+    }
+
+    // What decides the move of each step.
+    enum class TonnetzMoveSource : uint8_t {
         Steps,
         Random,
         CvIn1, CvIn2, CvIn3, CvIn4,
@@ -63,7 +89,7 @@ public:
         Last
     };
 
-    // How a CV direction source is read.
+    // How a CV move source is read.
     enum class TonnetzCvRead : uint8_t {
         Level,
         Slope,
@@ -88,8 +114,11 @@ public:
         Last
     };
 
-    typedef UnsignedValue<2> TonnetzDirection;
-    typedef UnsignedValue<5> TonnetzZeroZone;   // tenths of a volt, 0.0 to 3.1 V
+    typedef UnsignedValue<5> TonnetzBuffer;     // tenths of a volt, 0.0 to 3.1 V
+    static constexpr int TonnetzSplitMax = 50;  // tenths of a volt, -5.0 to +5.0 V
+    static constexpr int TonnetzSplitDefault = -30;
+    static constexpr int TonnetzWeightMax = 20;      // stored weight, displayed x5 %
+    static constexpr int TonnetzWeightDefault = 20;  // equal weightings
     static constexpr int TonnetzDistanceMax = 8;
     // home octave numbers as on the Tonnetz page: 0 V is C4, so -1 to 8 is -5 V to +5 V
     static constexpr int TonnetzHomeOctaveMin = -1;
@@ -101,10 +130,10 @@ public:
     static_assert(int(Mode::Last) <= 2, "Mode does not fit");
     static_assert(int(Tonnetz::Grid::Last) <= 8, "Tonnetz::Grid does not fit");
     static_assert(int(Tonnetz::StartChord::Last) <= 2, "Tonnetz::StartChord does not fit");
-    static_assert(int(TonnetzDirectionSource::Last) <= 16, "TonnetzDirectionSource does not fit");
+    static_assert(int(TonnetzMoveSource::Last) <= 16, "TonnetzMoveSource does not fit");
     static_assert(int(TonnetzCvRead::Last) <= 2, "TonnetzCvRead does not fit");
     static_assert(int(TonnetzAdvance::Last) <= 16, "TonnetzAdvance does not fit");
-    static_assert(int(Tonnetz::Direction::Last) <= TonnetzDirection::Max + 1, "Tonnetz::Direction does not fit");
+    static_assert(int(StepMove::Last) <= 4, "StepMove does not fit");
 
     enum class Layer {
         Gate,
@@ -120,7 +149,7 @@ public:
         NoteVariationRange,
         NoteVariationProbability,
         Condition,
-        TonnetzDirection,
+        TonnetzMove,
         Last
     };
 
@@ -139,7 +168,7 @@ public:
         case Layer::NoteVariationRange:         return "NOTE RANGE";
         case Layer::NoteVariationProbability:   return "NOTE PROB";
         case Layer::Condition:                  return "CONDITION";
-        case Layer::TonnetzDirection:           return "DIRECTION";
+        case Layer::TonnetzMove:                return "MOVE";
         case Layer::Last:                       break;
         }
         return nullptr;
@@ -248,26 +277,22 @@ public:
             _data1.condition = int(ModelUtils::clampedEnum(condition));
         }
 
-        // tonnetzDirection: stored as 0 back, 1 +, 2 -. An untouched step is back.
+        // tonnetzMove: stored as 0 None, 1 P, 2 L, 3 R. An untouched step is None.
 
-        Tonnetz::Direction tonnetzDirection() const {
-            int raw = _data1.tonnetzDirection;
-            return raw < int(Tonnetz::Direction::Last) ? Tonnetz::Direction(raw) : Tonnetz::Direction::Back;
+        StepMove tonnetzMove() const {
+            int raw = _data1.tonnetzMove;
+            return raw < int(StepMove::Last) ? StepMove(raw) : StepMove::None;
         }
-        void setTonnetzDirection(Tonnetz::Direction direction) {
-            _data1.tonnetzDirection = int(ModelUtils::clampedEnum(direction));
+        void setTonnetzMove(StepMove move) {
+            _data1.tonnetzMove = int(ModelUtils::clampedEnum(move));
         }
 
-        // As a layer value: -1, 0 or +1.
-        int tonnetzDirectionValue() const {
-            switch (tonnetzDirection()) {
-            case Tonnetz::Direction::Plus:  return 1;
-            case Tonnetz::Direction::Minus: return -1;
-            default:                        return 0;
-            }
+        // As a layer value: 0 to 3.
+        int tonnetzMoveValue() const {
+            return int(tonnetzMove());
         }
-        void setTonnetzDirectionValue(int value) {
-            setTonnetzDirection(value > 0 ? Tonnetz::Direction::Plus : value < 0 ? Tonnetz::Direction::Minus : Tonnetz::Direction::Back);
+        void setTonnetzMoveValue(int value) {
+            setTonnetzMove(StepMove(clamp(value, 0, int(StepMove::R))));
         }
 
         int layerValue(Layer layer) const;
@@ -311,7 +336,7 @@ public:
             BitField<uint32_t, 2, RetriggerProbability::Bits> retriggerProbability;
             BitField<uint32_t, 5, GateOffset::Bits> gateOffset;
             BitField<uint32_t, 9, Condition::Bits> condition;
-            BitField<uint32_t, 16, TonnetzDirection::Bits> tonnetzDirection;
+            BitField<uint32_t, 16, 2> tonnetzMove;
             // 14 bits left
         } _data1;
     };
@@ -534,25 +559,25 @@ public:
         str(Tonnetz::startChordName(tonnetzStartChord()));
     }
 
-    // tonnetzDirectionSource
+    // tonnetzMoveSource
 
-    TonnetzDirectionSource tonnetzDirectionSource() const { return ModelUtils::clampedEnum(TonnetzDirectionSource(int(_tonnetz.directionSource))); }
-    void setTonnetzDirectionSource(TonnetzDirectionSource source) { _tonnetz.directionSource = int(ModelUtils::clampedEnum(source)); }
+    TonnetzMoveSource tonnetzMoveSource() const { return ModelUtils::clampedEnum(TonnetzMoveSource(int(_tonnetz.moveSource))); }
+    void setTonnetzMoveSource(TonnetzMoveSource source) { _tonnetz.moveSource = int(ModelUtils::clampedEnum(source)); }
 
-    void editTonnetzDirectionSource(int value, bool shift) {
-        setTonnetzDirectionSource(ModelUtils::adjustedEnum(tonnetzDirectionSource(), value));
+    void editTonnetzMoveSource(int value, bool shift) {
+        setTonnetzMoveSource(ModelUtils::adjustedEnum(tonnetzMoveSource(), value));
     }
 
-    void printTonnetzDirectionSource(StringBuilder &str) const {
-        auto source = tonnetzDirectionSource();
-        if (source == TonnetzDirectionSource::Steps) {
+    void printTonnetzMoveSource(StringBuilder &str) const {
+        auto source = tonnetzMoveSource();
+        if (source == TonnetzMoveSource::Steps) {
             str("Steps");
-        } else if (source == TonnetzDirectionSource::Random) {
+        } else if (source == TonnetzMoveSource::Random) {
             str("Random");
-        } else if (source <= TonnetzDirectionSource::CvIn4) {
-            str("CV In %d", int(source) - int(TonnetzDirectionSource::CvIn1) + 1);
+        } else if (source <= TonnetzMoveSource::CvIn4) {
+            str("CV In %d", int(source) - int(TonnetzMoveSource::CvIn1) + 1);
         } else {
-            str("CV Out %d", int(source) - int(TonnetzDirectionSource::CvOut1) + 1);
+            str("CV Out %d", int(source) - int(TonnetzMoveSource::CvOut1) + 1);
         }
     }
 
@@ -582,18 +607,68 @@ public:
         str(tonnetzCvReadName(tonnetzCvRead()));
     }
 
-    // tonnetzZeroZone (tenths of a volt, used by Level)
+    // tonnetzBuffer (tenths of a volt, used by Level): the None region around 0 V
 
-    int tonnetzZeroZone() const { return _tonnetz.zeroZone; }
-    void setTonnetzZeroZone(int zeroZone) { _tonnetz.zeroZone = TonnetzZeroZone::clamp(zeroZone); }
-    float tonnetzZeroZoneVolts() const { return tonnetzZeroZone() * 0.1f; }
+    int tonnetzBuffer() const { return _tonnetz.buffer; }
+    void setTonnetzBuffer(int buffer) { _tonnetz.buffer = TonnetzBuffer::clamp(buffer); }
+    float tonnetzBufferVolts() const { return tonnetzBuffer() * 0.1f; }
 
-    void editTonnetzZeroZone(int value, bool shift) {
-        setTonnetzZeroZone(tonnetzZeroZone() + value * (shift ? 10 : 1));
+    void editTonnetzBuffer(int value, bool shift) {
+        setTonnetzBuffer(tonnetzBuffer() + value * (shift ? 10 : 1));
     }
 
-    void printTonnetzZeroZone(StringBuilder &str) const {
-        str("%.1f V", tonnetzZeroZoneVolts());
+    void printTonnetzBuffer(StringBuilder &str) const {
+        str("%.1f V", tonnetzBufferVolts());
+    }
+
+    // tonnetzSplit (tenths of a volt, used by Level): the voltage the L region ends at,
+    // on either side of the buffer. Never clamped against the buffer.
+
+    int tonnetzSplit() const { return _tonnetzSplit; }
+    void setTonnetzSplit(int split) { _tonnetzSplit = clamp(split, -TonnetzSplitMax, TonnetzSplitMax); }
+    float tonnetzSplitVolts() const { return tonnetzSplit() * 0.1f; }
+
+    void editTonnetzSplit(int value, bool shift) {
+        setTonnetzSplit(tonnetzSplit() + value * (shift ? 10 : 1));
+    }
+
+    void printTonnetzSplit(StringBuilder &str) const {
+        str("%.1f V", tonnetzSplitVolts());
+    }
+
+    // tonnetzWeightP, tonnetzWeightL, tonnetzWeightR: the Random source's weightings,
+    // 0 to 100 % in 5 % steps, normalized by their sum; all zero is uniform.
+
+    int tonnetzWeightP() const { return int(_tonnetzWeights.weightP) * 5; }
+    int tonnetzWeightL() const { return int(_tonnetzWeights.weightL) * 5; }
+    int tonnetzWeightR() const { return int(_tonnetzWeights.weightR) * 5; }
+
+    void setTonnetzWeightP(int percent) { _tonnetzWeights.weightP = weightToRaw(percent); }
+    void setTonnetzWeightL(int percent) { _tonnetzWeights.weightL = weightToRaw(percent); }
+    void setTonnetzWeightR(int percent) { _tonnetzWeights.weightR = weightToRaw(percent); }
+
+    void editTonnetzWeightP(int value, bool shift) {
+        setTonnetzWeightP(tonnetzWeightP() + value * (shift ? 25 : 5));
+    }
+    void editTonnetzWeightL(int value, bool shift) {
+        setTonnetzWeightL(tonnetzWeightL() + value * (shift ? 25 : 5));
+    }
+    void editTonnetzWeightR(int value, bool shift) {
+        setTonnetzWeightR(tonnetzWeightR() + value * (shift ? 25 : 5));
+    }
+
+    void printTonnetzWeightP(StringBuilder &str) const {
+        str("%d %%", tonnetzWeightP());
+    }
+    void printTonnetzWeightL(StringBuilder &str) const {
+        str("%d %%", tonnetzWeightL());
+    }
+    void printTonnetzWeightR(StringBuilder &str) const {
+        str("%d %%", tonnetzWeightR());
+    }
+
+    static uint8_t weightToRaw(int percent) {
+        return uint8_t((clamp(percent, 0, TonnetzWeightMax * 5) + 2) / 5);
     }
 
     // tonnetzHomeOctave: the octave of the root note the walk starts on. Octave 4 puts the root
@@ -713,6 +788,8 @@ public:
 private:
     void setTrackIndex(int trackIndex) { _trackIndex = trackIndex; }
 
+    void setTonnetzWeightsDefault();
+
     void offsetFirstAndLastStep(int value) {
         value = clamp(value, -firstStep(), CONFIG_STEP_COUNT - 1 - lastStep());
         if (value > 0) {
@@ -756,11 +833,19 @@ private:
         BitField<uint16_t, 0, 1> mode;              // Mode
         BitField<uint16_t, 1, 3> grid;              // Tonnetz::Grid
         BitField<uint16_t, 4, 1> startChord;        // Tonnetz::StartChord
-        BitField<uint16_t, 5, 4> directionSource;   // TonnetzDirectionSource
+        BitField<uint16_t, 5, 4> moveSource;        // TonnetzMoveSource
         BitField<uint16_t, 9, 1> cvRead;            // TonnetzCvRead
-        BitField<uint16_t, 10, TonnetzZeroZone::Bits> zeroZone;
+        BitField<uint16_t, 10, TonnetzBuffer::Bits> buffer;
         // 1 bit left
     } _tonnetz;
+    union {
+        uint16_t raw;
+        BitField<uint16_t, 0, 5> weightP;           // 0 to TonnetzWeightMax, displayed x5 %
+        BitField<uint16_t, 5, 5> weightL;
+        BitField<uint16_t, 10, 5> weightR;
+        // 1 bit left
+    } _tonnetzWeights;
+    int8_t _tonnetzSplit;                           // tenths of a volt, -5.0 to +5.0 V
 
     friend class NoteTrack;
     friend class ClipBoard;

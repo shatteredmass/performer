@@ -23,6 +23,7 @@ static constexpr int MaxNext = 8;
 enum class Status : uint8_t {
     Ok,         // the Next Notes are known
     NoGate,     // the step has no gate, so it makes no move
+    NoMove,     // the step's move is None, so it makes no move
     Unknown,    // the next move can't be known (Random), or no step moves
 };
 
@@ -36,7 +37,7 @@ struct Input {
     int lengthBias = 0;
     uint32_t divisor = 0;           // ticks per step
     bool triggerAdvance = false;    // every trigger moves, gate or not, one move each
-    Tonnetz::Direction cvDirection = Tonnetz::Direction::Back;  // the direction a CV source gives now
+    NoteSequence::StepMove cvMove = NoteSequence::StepMove::None;  // the move a CV source gives now
     int target = -1;                // the step to preview, or -1 for the next step that moves
 };
 

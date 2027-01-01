@@ -2,12 +2,13 @@
 
 #include "apps/sequencer/model/TonnetzTrail.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <initializer_list>
 #include <vector>
 
 using Grid = Tonnetz::Grid;
 using StartChord = Tonnetz::StartChord;
-using Direction = Tonnetz::Direction;
 
 struct Spot {
     int32_t i;
@@ -20,16 +21,25 @@ static Spot playedSpot(const Tonnetz &t) {
     return spot;
 }
 
-static Direction parseDirection(char c) {
-    return c == '+' ? Direction::Plus : c == '-' ? Direction::Minus : Direction::Back;
+// Parses a move character: 'P', 'L', 'R', or anything else for no move.
+static Tonnetz::Move parseMove(char c) {
+    switch (c) {
+    case 'P': return Tonnetz::Move::P;
+    case 'L': return Tonnetz::Move::L;
+    case 'R': return Tonnetz::Move::R;
+    default:  return Tonnetz::Move::Last;
+    }
 }
 
-// Makes the moves, recording each in the trail, and returns every spot played, the start's root first.
-static std::vector<Spot> walk(Tonnetz &t, TonnetzTrail &trail, const char *directions, Tonnetz::Offset offset = {}) {
+// Makes the moves, recording each in the trail, and returns every spot played,
+// the start's first. A move that is refused plays no spot; no move plays none
+// and records nothing.
+static std::vector<Spot> walk(Tonnetz &t, TonnetzTrail &trail, const char *moves, Tonnetz::Offset offset = {}) {
     std::vector<Spot> played = { playedSpot(t) };
-    for (int n = 0; directions[n]; ++n) {
+    for (int n = 0; moves[n]; ++n) {
         Tonnetz before = t;
-        if (t.move(parseDirection(directions[n]), offset)) {
+        Tonnetz::Move move = parseMove(moves[n]);
+        if (move != Tonnetz::Move::Last && t.applyMove(move, offset)) {
             played.push_back(playedSpot(t));
         }
         trail.record(before, t);
@@ -53,11 +63,11 @@ UNIT_TEST("TonnetzTrail") {
 
     CASE("keeps the last 6 played spots, newest first") {
         for (int g = 0; g < int(Grid::Last); ++g) {
-            for (const char *directions : { "+", "++0", "+-+0-+", "++++++++++", "+0+0-0-0+0+0+-" }) {
+            for (const char *moves : { "P", "PLN", "PLRLNP", "PPPPPPPPPP", "PLNLPLNLPLNP" }) {
                 Tonnetz t;
                 t.reset(Grid(g), StartChord::Major);
                 TonnetzTrail trail;
-                auto played = walk(t, trail, directions);
+                auto played = walk(t, trail, moves);
                 expectTrail(t, trail, played);
             }
         }
@@ -67,10 +77,27 @@ UNIT_TEST("TonnetzTrail") {
         Tonnetz t;
         t.reset(Grid::Chromatic, StartChord::Major);
         TonnetzTrail trail;
-        // a range from C to G: + moves to Eb, then Ab is refused
+        // a range from C to G: P moves to Eb (3), then L is refused
         Tonnetz::Offset narrow(0, 0, 0, 7);
-        auto played = walk(t, trail, "++++++", narrow);
+        auto played = walk(t, trail, "PLPLPL", narrow);
         expectTrail(t, trail, played);
+    }
+
+    CASE("no move skips the Trail") {
+        Tonnetz t;
+        t.reset(Grid::Chromatic, StartChord::Major);
+        TonnetzTrail trail;
+        auto played = walk(t, trail, "PNPNNPN");
+        expectTrail(t, trail, played);
+        // only the three P moves join the Trail
+        expectEqual(trail.count(), 3, "no-move steps must not join the Trail");
+
+        // an all-no-move walk leaves the Trail empty
+        Tonnetz u;
+        u.reset(Grid::Chromatic, StartChord::Major);
+        TonnetzTrail empty;
+        walk(u, empty, "NNNN");
+        expectEqual(empty.count(), 0, "a walk with no moves must leave the Trail empty");
     }
 
     CASE("moves with the chord when the walk folds by octaves") {
@@ -79,7 +106,7 @@ UNIT_TEST("TonnetzTrail") {
                 Tonnetz t;
                 t.reset(Grid(g), StartChord::Major);
                 TonnetzTrail trail;
-                walk(t, trail, "+-++0+-");
+                walk(t, trail, "PLPPNPL");
                 Spot before = playedSpot(t);
                 std::vector<int> notes;
                 for (int n = 0; n < trail.count(); ++n) {

@@ -34,18 +34,6 @@ public:
         }
     }
 
-    // What one gate or trigger does to a walk: makes the moves (only the last one plays, so only
-    // it joins the Trail), then folds the chord into the offset's range. The move is recorded
-    // before the fold, so the Trail moves along with the chord.
-    void play(Tonnetz &walk, const Tonnetz::Direction *moves, int count, const Tonnetz::Offset &offset) {
-        Tonnetz before = walk;
-        for (int n = 0; n < count; ++n) {
-            walk.move(moves[n], offset);
-        }
-        record(before, walk);
-        walk.fold(offset);
-    }
-
 private:
     // The current spot moved by (di, dk): the old one joins the front, and every spot is
     // re-expressed from the new one. A move shifts the played spot by at most two rows or

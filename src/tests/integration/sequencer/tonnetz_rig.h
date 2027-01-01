@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-typedef Tonnetz::Direction Dir;
+typedef NoteSequence::StepMove StepMove;
 typedef Tonnetz::Grid Grid;
 typedef Tonnetz::StartChord StartChord;
 
@@ -26,14 +26,19 @@ static NoteTrackEngine &noteEngine(Rig &rig, int track = 0) {
     return rig.engine().trackEngine(track).as<NoteTrackEngine>();
 }
 
-static Dir dirFromChar(char c) {
-    return c == '+' ? Dir::Plus : c == '-' ? Dir::Minus : Dir::Back;
+static StepMove moveFromChar(char c) {
+    switch (c) {
+    case 'P': return StepMove::P;
+    case 'L': return StepMove::L;
+    case 'R': return StepMove::R;
+    default:  return StepMove::None;
+    }
 }
 
-// Fills directions from a string of '+', '-' and '0', starting at step 0.
-static void setDirections(NoteSequence &sequence, const char *dirs) {
-    for (int i = 0; dirs[i] && i < CONFIG_STEP_COUNT; ++i) {
-        sequence.step(i).setTonnetzDirection(dirFromChar(dirs[i]));
+// Fills moves from a string of 'P', 'L', 'R' and 'N' (no move), starting at step 0.
+static void setMoves(NoteSequence &sequence, const char *moves) {
+    for (int i = 0; moves[i] && i < CONFIG_STEP_COUNT; ++i) {
+        sequence.step(i).setTonnetzMove(moveFromChar(moves[i]));
     }
 }
 
@@ -48,24 +53,59 @@ static int semitonesFromVolts(float volts) {
 }
 
 // Moved notes, in semitones from 0 V, of a fresh walk making the given moves.
-static std::vector<int> referenceWalk(Grid grid, StartChord start, const std::vector<Dir> &dirs, Tonnetz::Offset offset = { 0, 0 }) {
+static std::vector<int> referenceWalk(Grid grid, StartChord start, const std::vector<StepMove> &moves, Tonnetz::Offset offset = { 0, 0 }) {
     Tonnetz t;
     t.reset(grid, start);
     std::vector<int> notes;
-    for (auto d : dirs) {
-        t.move(d, offset);
+    for (auto move : moves) {
+        t.applyMove(NoteSequence::toTonnetzMove(move), offset);
         notes.push_back(t.outputSemitones(t.movedRole(), offset));
     }
     return notes;
 }
 
-static std::vector<Dir> repeatDirs(const char *dirs, int count) {
-    std::vector<Dir> result;
-    int n = int(std::strlen(dirs));
+// The reference walk under the range the engine actually uses for the track, so refusals and
+// folding match what the engine does. Read the offset after the settings that shape it are set.
+static std::vector<int> engineWalk(Rig &rig, Grid grid, StartChord start, const std::vector<StepMove> &moves, int track = 0) {
+    return referenceWalk(grid, start, moves, noteEngine(rig, track).tonnetzOffset());
+}
+
+static std::vector<StepMove> repeatMoves(const char *moves, int count) {
+    std::vector<StepMove> result;
+    int n = int(std::strlen(moves));
     for (int i = 0; i < count; ++i) {
-        result.push_back(dirFromChar(dirs[i % n]));
+        result.push_back(moveFromChar(moves[i % n]));
     }
     return result;
+}
+
+// The CV Level mapping from the spec (NoteTrackEngine::tonnetzCvMoveFrom): the move each
+// voltage gives, for a buffer centred on 0 V and a split on either side. Comparisons are
+// strict, so exactly +-buffer is None and exactly the split is L.
+static std::vector<StepMove> levelMoves(const std::vector<float> &volts, float bufferVolts, float splitVolts) {
+    std::vector<StepMove> moves;
+    for (float v : volts) {
+        if (v > bufferVolts) {
+            moves.push_back(splitVolts > bufferVolts ? (v > splitVolts ? StepMove::R : StepMove::L) : StepMove::R);
+        } else if (v < -bufferVolts) {
+            moves.push_back(splitVolts < -bufferVolts ? (v < splitVolts ? StepMove::P : StepMove::L) : StepMove::P);
+        } else {
+            moves.push_back(StepMove::None);
+        }
+    }
+    return moves;
+}
+
+// The CV Slope mapping: rising since the previous reading is P, falling is R, flat is None.
+// The first reading compares with 0 V, as the engine's reset does.
+static std::vector<StepMove> slopeMoves(const std::vector<float> &volts) {
+    std::vector<StepMove> moves;
+    float prev = 0.f;
+    for (float v : volts) {
+        moves.push_back(v > prev ? StepMove::P : v < prev ? StepMove::R : StepMove::None);
+        prev = v;
+    }
+    return moves;
 }
 
 static std::string notesToString(const std::vector<int> &notes, size_t max = 24) {
