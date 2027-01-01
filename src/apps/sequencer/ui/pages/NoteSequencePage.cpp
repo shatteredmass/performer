@@ -4,6 +4,7 @@
 
 #include "ui/LedPainter.h"
 #include "ui/painters/WindowPainter.h"
+#include "ui/painters/ZoneBandPainter.h"
 
 #include "core/utils/StringBuilder.h"
 
@@ -50,6 +51,37 @@ void NoteSequencePage::draw(Canvas &canvas) {
     }
 
     ListPage::draw(canvas);
+
+    drawZoneBand(canvas);
+}
+
+// The CV Level zone band lives at the right edge while Move = CV and CV Read = Level - exactly when
+// the Buffer and Split rows are shown. Drawn after the list cells so it sits over the dead space
+// right of the value column, never touching the menu rows.
+void NoteSequencePage::drawZoneBand(Canvas &canvas) {
+    const auto &sequence = _project.selectedNoteSequence();
+    if (!sequence.isTonnetz()) {
+        return;
+    }
+    auto source = sequence.tonnetzMoveSource();
+    if (source == NoteSequence::TonnetzMoveSource::Steps || source == NoteSequence::TonnetzMoveSource::Random) {
+        return;
+    }
+    if (sequence.tonnetzCvRead() != NoteSequence::TonnetzCvRead::Level) {
+        return;
+    }
+
+    // highlight the boundary whose row is being edited
+    ZoneBandPainter::Edit editMark = ZoneBandPainter::Edit::None;
+    if (edit()) {
+        switch (_listModel.itemForRow(selectedRow())) {
+        case NoteSequenceListModel::TonnetzBuffer: editMark = ZoneBandPainter::Edit::Buffer; break;
+        case NoteSequenceListModel::TonnetzSplit:  editMark = ZoneBandPainter::Edit::Split; break;
+        default: break;
+        }
+    }
+
+    ZoneBandPainter::draw(canvas, sequence.tonnetzBufferVolts(), sequence.tonnetzSplitVolts(), editMark);
 }
 
 void NoteSequencePage::updateLeds(Leds &leds) {

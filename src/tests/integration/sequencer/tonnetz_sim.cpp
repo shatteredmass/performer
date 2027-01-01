@@ -1004,9 +1004,9 @@ static void testListModel() {
     s.setTonnetzGrid(Grid::Dorian);
     CHECK(names() == "Grid|Home|Range Down|Range Up|Advance|Move|", "keyed grid hides Start Chord: %s", names().c_str());
     s.setTonnetzMoveSource(NoteSequence::TonnetzMoveSource::Random);
-    CHECK(names() == "Grid|Home|Range Down|Range Up|Advance|Move|Distance|", "Random adds Distance: %s", names().c_str());
+    CHECK(names() == "Grid|Home|Range Down|Range Up|Advance|Move|Distance|R Weight|L Weight|P Weight|", "Random adds Distance and weights: %s", names().c_str());
     s.setTonnetzMoveSource(NoteSequence::TonnetzMoveSource::CvIn2);
-    CHECK(names() == "Grid|Home|Range Down|Range Up|Advance|Move|CV Read|Buffer|", "CV Level adds CV Read and Buffer: %s", names().c_str());
+    CHECK(names() == "Grid|Home|Range Down|Range Up|Advance|Move|CV Read|Buffer|Split|", "CV Level adds CV Read, Buffer and Split: %s", names().c_str());
     s.setTonnetzCvRead(NoteSequence::TonnetzCvRead::Slope);
     CHECK(names() == "Grid|Home|Range Down|Range Up|Advance|Move|CV Read|", "Slope hides Buffer: %s", names().c_str());
     s.setTonnetzMoveSource(NoteSequence::TonnetzMoveSource::CvOut8);

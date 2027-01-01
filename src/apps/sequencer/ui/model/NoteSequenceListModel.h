@@ -27,8 +27,12 @@ public:
         TonnetzAdvance,
         TonnetzMove,
         TonnetzDistance,
+        TonnetzWeightR,
+        TonnetzWeightL,
+        TonnetzWeightP,
         TonnetzCvRead,
         TonnetzBuffer,
+        TonnetzSplit,
         Last
     };
 
@@ -112,11 +116,12 @@ public:
             }
             auto source = _sequence->tonnetzMoveSource();
             if (source == NoteSequence::TonnetzMoveSource::Random) {
-                mask |= 1u << TonnetzDistance;
+                mask |= (1u << TonnetzDistance) | (1u << TonnetzWeightR) | (1u << TonnetzWeightL) |
+                        (1u << TonnetzWeightP);
             } else if (source != NoteSequence::TonnetzMoveSource::Steps) {
                 mask |= 1u << TonnetzCvRead;
                 if (_sequence->tonnetzCvRead() == NoteSequence::TonnetzCvRead::Level) {
-                    mask |= 1u << TonnetzBuffer;
+                    mask |= (1u << TonnetzBuffer) | (1u << TonnetzSplit);
                 }
             }
         }
@@ -178,8 +183,12 @@ private:
         case TonnetzAdvance:    return "Advance";
         case TonnetzMove:       return "Move";
         case TonnetzDistance:   return "Distance";
+        case TonnetzWeightR:    return "R Weight";
+        case TonnetzWeightL:    return "L Weight";
+        case TonnetzWeightP:    return "P Weight";
         case TonnetzCvRead:     return "CV Read";
         case TonnetzBuffer:     return "Buffer";
+        case TonnetzSplit:      return "Split";
         case Last:              break;
         }
         return nullptr;
@@ -239,11 +248,23 @@ private:
         case TonnetzDistance:
             _sequence->printTonnetzDistance(str);
             break;
+        case TonnetzWeightR:
+            _sequence->printTonnetzWeightR(str);
+            break;
+        case TonnetzWeightL:
+            _sequence->printTonnetzWeightL(str);
+            break;
+        case TonnetzWeightP:
+            _sequence->printTonnetzWeightP(str);
+            break;
         case TonnetzCvRead:
             _sequence->printTonnetzCvRead(str);
             break;
         case TonnetzBuffer:
             _sequence->printTonnetzBuffer(str);
+            break;
+        case TonnetzSplit:
+            _sequence->printTonnetzSplit(str);
             break;
         case Last:
             break;
@@ -300,11 +321,23 @@ private:
         case TonnetzDistance:
             _sequence->editTonnetzDistance(value, shift);
             break;
+        case TonnetzWeightR:
+            _sequence->editTonnetzWeightR(value, shift);
+            break;
+        case TonnetzWeightL:
+            _sequence->editTonnetzWeightL(value, shift);
+            break;
+        case TonnetzWeightP:
+            _sequence->editTonnetzWeightP(value, shift);
+            break;
         case TonnetzCvRead:
             _sequence->editTonnetzCvRead(value, shift);
             break;
         case TonnetzBuffer:
             _sequence->editTonnetzBuffer(value, shift);
+            break;
+        case TonnetzSplit:
+            _sequence->editTonnetzSplit(value, shift);
             break;
         case Last:
             break;
