@@ -328,9 +328,11 @@ void NoteSequenceEditPage::drawTonnetzSteps(Canvas &canvas, const NoteSequence &
         canvas.setColor(stepIndex == currentStep ? 0xf : inLoop ? 0x7 : 0x3);
         canvas.drawRect(x + 2, y + 6, 12, 12);
 
+        // the move letter in the larger font so it reads inside the box; None leaves it empty
         const char *symbol = tonnetzMoveSymbol(step.tonnetzMoveValue());
+        canvas.setFont(Font::Small);
         int symbolX = x + 2 + (12 - canvas.textWidth(symbol) + 1) / 2;
-        int symbolY = y + 6 + 8;
+        int symbolY = y + 6 + 10;
         if (step.gate()) {
             canvas.setColor(inLoop ? 0xf : 0x5);
             canvas.fillRect(x + 4, y + 8, 8, 8);
@@ -348,6 +350,7 @@ void NoteSequenceEditPage::drawTonnetzSteps(Canvas &canvas, const NoteSequence &
             canvas.drawText(symbolX, symbolY, symbol);
         }
         canvas.setBlendMode(BlendMode::Set);
+        canvas.setFont(Font::Tiny);
     }
 }
 
